@@ -717,3 +717,12 @@ button.bitem:hover { background: rgba(46, 139, 255, .1); }
 .milo-img { margin: 0; display: grid; gap: 6px; }
 .milo-img img { width: 100%; max-height: 320px; object-fit: contain; border: 1px solid var(--line); border-radius: 10px; background: #000; }
 .milo-img-wait { display: grid; place-items: center; min-height: 120px; border: 1px dashed var(--line2); border-radius: 10px; color: var(--muted); font-size: 13px; }
+/* aperçu vivant d'un site (petit navigateur intégré, iframe sandboxée) */
+.milo-browser { border: 1px solid var(--line2); border-radius: 12px; overflow: hidden; margin: 8px 0 14px; background: var(--panel, #10131a); display: flex; flex-direction: column; }
+.milo-browser:fullscreen { border-radius: 0; }
+.milo-browser-bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: rgba(92, 208, 255, .07); }
+.milo-browser-dots { display: inline-flex; gap: 5px; }
+.milo-browser-dots i { width: 10px; height: 10px; border-radius: 50%; background: rgba(255, 255, 255, .25); }
+.milo-browser-addr { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12.5px var(--mono); color: var(--muted); background: rgba(0, 0, 0, .35); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; }
+.milo-browser-frame { width: 100%; height: 460px; border: 0; background: #fff; flex: 1; }
+.milo-browser:fullscreen .milo-browser-frame { height: auto; }

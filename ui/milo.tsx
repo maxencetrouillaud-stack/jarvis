@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api, fmtBytes, fmtDate } from "./api";
 import { Icon, Markdown } from "./common";
 
@@ -41,6 +41,35 @@ function ProjectImage({ pid, file }: { pid: string; file: any }) {
       {src ? <img src={src} alt={file.name} /> : <div className="milo-img-wait">{note || "Chargement…"}</div>}
       <figcaption className="muted small">{file.path} · {fmtBytes(file.bytes)}</figcaption>
     </figure>
+  );
+}
+
+/** Aperçu vivant d'un site produit par une IA, comme un petit navigateur.
+ *  Sécurité : le HTML généré tourne dans une iframe sandboxée
+ *  (sandbox="allow-scripts" seulement) : origine opaque,
+ *  aucun accès à l'interface Milo, à son jeton de session, à ses réglages
+ *  ni à ses clés. Les scripts du site fonctionnent (compteur, boutons…). */
+function HtmlPreview({ site }: { site: any }) {
+  const [reload, setReload] = useState(0);
+  const frame = useRef<HTMLDivElement>(null);
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([site.content], { type: "text/html" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = site.name.split("/").pop() || "index.html"; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
+  return (
+    <div className="milo-browser" ref={frame}>
+      <div className="milo-browser-bar">
+        <span className="milo-browser-dots" aria-hidden="true"><i /><i /><i /></span>
+        <span className="milo-browser-addr" title={site.source}>{site.name}</span>
+        <button className="link" onClick={() => setReload(reload + 1)}>Recharger</button>
+        <button className="link" onClick={() => frame.current?.requestFullscreen?.()}>Plein écran</button>
+        <button className="link" onClick={download}>Télécharger</button>
+      </div>
+      <iframe key={reload} className="milo-browser-frame" title={`Aperçu du site ${site.name}`}
+        sandbox="allow-scripts" srcDoc={site.content} />
+    </div>
   );
 }
 
@@ -170,6 +199,11 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
           <h4>Résumé du projet</h4>
           <Markdown text={cur.resume} />
         </div>}
+        {cur.html_previews?.length > 0 && <>
+          <h4>Aperçu du site</h4>
+          <p className="muted small">Le site produit par les IA, vivant dans Milo : cliquez dedans, il fonctionne.</p>
+          {cur.html_previews.map((s: any) => <HtmlPreview key={s.name + s.source} site={s} />)}
+        </>}
         {cur.tasks?.length > 0 && <>
           <h4>Plan et résultats des IA</h4>
           <div className="plist">{cur.tasks.map((t: any) => taskRow(t, true))}</div>
@@ -184,13 +218,15 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
             <div key={f.path} className="bitem">
               <b>{f.path}</b>
               <i>{f.kind} · {fmtBytes(f.bytes)} · {fmtDate(f.modified)}</i>
-              {f.kind === "texte" && <span><button className="link" onClick={() => openFile(f)}>Aperçu</button></span>}
+              {(f.kind === "texte" || f.kind === "site") && <span><button className="link" onClick={() => openFile(f)}>Aperçu</button></span>}
             </div>))}</div>
         </>}
         {preview && <div className="milo-resume">
           <h4>Aperçu : {preview.path}</h4>
           {preview.content !== undefined
-            ? (preview.path.endsWith(".md") ? <Markdown text={preview.content} /> : <pre className="wrap">{preview.content}</pre>)
+            ? (/\.html?$/.test(preview.path)
+              ? <HtmlPreview site={{ name: preview.path, source: "fichier du projet", content: preview.content }} />
+              : preview.path.endsWith(".md") ? <Markdown text={preview.content} /> : <pre className="wrap">{preview.content}</pre>)
             : <p className="muted small">{preview.note || "Aperçu non disponible."}</p>}
           <button className="link" onClick={() => setPreview(null)}>Fermer l'aperçu</button>
         </div>}

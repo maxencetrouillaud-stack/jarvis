@@ -89,6 +89,17 @@ dans son espace, avec aperçu des fichiers texte. Les projets déjà présents s
 le disque apparaissent sans migration. L'accès aux fichiers est en lecture
 seule et limité au dossier du projet.
 
+**Aperçu vivant des sites** : quand une IA produit une page HTML complète
+(fichier `.html` du projet ou bloc ```html dans sa réponse), le détail du
+projet l'affiche dans un petit navigateur intégré, comme un artefact : barre
+d'adresse avec le nom du fichier, boutons Recharger, Plein écran et
+Télécharger, et le site fonctionne dedans (boutons, compteur…). La page est
+aussi enregistrée comme vrai fichier dans l'espace du projet (`index.html`,
+puis `site-2.html`…), sans jamais écraser un fichier existant différent.
+Sécurité : le HTML généré tourne dans une iframe sandboxée
+(`sandbox="allow-scripts"` seulement, origine opaque) : aucun accès à
+l'interface Milo, à son jeton de session, à ses réglages ni à ses clés.
+
 **Milo apprend de l'historique** (sans fine-tuning) : chaque décision de routage est
 journalisée localement (`milo_projects/journal.jsonl` : type de tâche, difficulté,
 modèle choisi, coût, succès/échec, escalades) et vous pouvez noter chaque résultat

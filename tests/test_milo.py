@@ -14,7 +14,8 @@ from jarvis_core.config import Settings
 from jarvis_core.keystore import SecretStore
 from jarvis_core import milo_api
 from jarvis_core.milo import (Milo, assess_difficulty, choose_model, estimate_cost,
-                              heuristic_plan, model_tier_price, serve_remote)
+                              extract_html_documents, heuristic_plan,
+                              model_tier_price, serve_remote)
 
 MODELS = [
     "qwen:qwen-flash", "qwen:qwen-plus", "qwen:qwen-max",
@@ -224,7 +225,7 @@ class MiloProjectsViewTest(MiloTest):
         kinds = {f["path"]: f["kind"] for f in detail["files"]}
         self.assertEqual(kinds["resume.md"], "texte")
         self.assertEqual(kinds["visuel.png"], "image")
-        self.assertEqual(kinds["artefact.html"], "texte")
+        self.assertEqual(kinds["artefact.html"], "site")
         img = self.milo.project_file(project["id"], "visuel.png")
         self.assertTrue(img["data_url"].startswith("data:image/png;base64,"))
         txt = self.milo.project_file(project["id"], "artefact.html")
@@ -277,6 +278,71 @@ class MiloProjectsViewTest(MiloTest):
         self.assertIn("Crée une application", f["content"])
         with self.assertRaises(milo_api.Bad):
             milo_api.handle(app, "GET", f"/api/milo/projects/{project['id']}/files/..%2Fjournal.jsonl", {}, lambda: {})
+
+
+COMPTEUR = ("<!DOCTYPE html>\n<html lang=\"fr\"><head><meta charset=\"utf-8\">"
+            "<title>Compteur</title></head><body><p id=\"n\">0</p>"
+            "<button onclick=\"document.getElementById('n').textContent++\">+1</button>"
+            "</body></html>")
+
+
+class MiloHtmlPreviewTest(MiloTest):
+    """Aperçu vivant : détection des sites, fichier index.html, sandbox UI."""
+
+    def test_extract_html_documents(self):
+        fenced = f"Voici ton site :\n\n```html\n{COMPTEUR}\n```\n\nClique sur +1 !"
+        self.assertEqual(extract_html_documents(fenced), [COMPTEUR])
+        self.assertEqual(extract_html_documents(COMPTEUR), [COMPTEUR])
+        self.assertEqual(extract_html_documents("```html\n<h1>fragment</h1>\n```"), [])
+        self.assertEqual(extract_html_documents("Aucun site ici, juste du texte."), [])
+        self.assertEqual(extract_html_documents(fenced + "\n" + fenced), [COMPTEUR])
+
+    def test_site_saved_as_index_html_without_overwriting(self):
+        project = self.milo.create("Un compteur de clics")
+        project["tasks"][0]["result"] = f"```html\n{COMPTEUR}\n```"
+        project["tasks"][0]["status"] = "terminée"
+        self.milo._save(project)
+        ws = self.milo.dir / project["id"]
+        self.assertEqual((ws / "index.html").read_text(encoding="utf-8"), COMPTEUR)
+        detail = self.milo.project_detail(project["id"])
+        self.assertEqual(len(detail["html_previews"]), 1)
+        self.assertEqual(detail["html_previews"][0]["name"], "index.html")
+        self.assertIn("+1", detail["html_previews"][0]["content"])
+        # Un index.html différent déjà présent n'est jamais écrasé en silence.
+        (ws / "index.html").write_text("<html><body>à moi</body></html>", encoding="utf-8")
+        self.milo._save(project)
+        self.assertIn("à moi", (ws / "index.html").read_text(encoding="utf-8"))
+        self.assertEqual((ws / "index-2.html").read_text(encoding="utf-8"), COMPTEUR)
+        self.milo._save(project)  # sauvegarde répétée : pas de prolifération
+        self.assertFalse((ws / "index-3.html").exists())
+
+    def test_old_project_preview_from_task_result(self):
+        # Projet terminé avant l'enregistrement automatique : le site est
+        # retrouvé dans la réponse de l'IA, sans fichier .html sur le disque.
+        project = self.milo.create("Un compteur de clics")
+        ws = self.milo.dir / project["id"]
+        for f in ws.glob("*.html"):
+            f.unlink()
+        project["tasks"][0]["result"] = f"```html\n{COMPTEUR}\n```"
+        # Écriture directe du JSON, sans passer par _save (ancien format).
+        (self.milo.dir / f"{project['id']}.json").write_text(
+            json.dumps(project, ensure_ascii=False), encoding="utf-8")
+        detail = self.milo.project_detail(project["id"])
+        self.assertEqual(len(detail["html_previews"]), 1)
+        self.assertIn("Compteur", detail["html_previews"][0]["content"])
+
+    def test_ui_iframe_sandboxed_no_token_access(self):
+        root = Path(__file__).resolve().parent.parent
+        for rel in ("ui/milo.tsx", "web/app.js"):
+            src = (root / rel).read_text(encoding="utf-8", errors="replace")
+            self.assertIn("allow-scripts", src, rel)
+            # Jamais d'accès à l'origine de Milo depuis le site généré.
+            self.assertNotRegex(src, r"sandbox[=:]\"[^\"]*allow-same-origin")
+        ui = (root / "ui/milo.tsx").read_text(encoding="utf-8")
+        self.assertIn('sandbox="allow-scripts"', ui)
+        self.assertIn("srcDoc={site.content}", ui)
+        # Le HTML généré ne reçoit ni le jeton de session ni l'accès à l'API Milo.
+        self.assertNotIn("X-Milo-Token", ui.split("HtmlPreview")[1].split("Projet Milo")[0])
 
 
 if __name__ == "__main__":
