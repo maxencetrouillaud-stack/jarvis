@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from jarvis_core.config import Settings
 from jarvis_core.keystore import SecretStore
+from jarvis_core import milo_api
 from jarvis_core.milo import (Milo, assess_difficulty, choose_model, estimate_cost,
                               heuristic_plan, model_tier_price, serve_remote)
 
@@ -163,6 +164,41 @@ class MiloTest(unittest.TestCase):
             self.assertIn("tasks", status)
         finally:
             httpd.shutdown()
+
+    def test_remote_settings_section_state_and_one_time_token(self):
+        # Fausse app minimale : mêmes attributs que server.App pour ces routes.
+        class FakeApp:
+            pass
+        app = FakeApp()
+        app.milo, app.settings, app.remote_httpd = self.milo, self.settings, None
+        # État initial : désactivé, 127.0.0.1:8766, pas de jeton, pas démarré.
+        st = milo_api.handle(app, "GET", "/api/milo/remote", {}, lambda: {})
+        self.assertEqual(st, {"enabled": False, "bind": "127.0.0.1", "port": 8766,
+                              "has_token": False, "running": False})
+        # Activation via le réglage (interrupteur de l'interface).
+        self.settings.update({"milo_remote_enabled": True})
+        st = milo_api.handle(app, "GET", "/api/milo/remote", {}, lambda: {})
+        self.assertTrue(st["enabled"])
+        self.assertFalse(st["running"])  # redémarrage nécessaire
+        # Génération : jeton renvoyé une seule fois.
+        r = milo_api.handle(app, "POST", "/api/milo/remote/token", {}, lambda: {})
+        token = r["token"]
+        self.assertTrue(token and r["has_token"])
+        self.assertTrue(self.milo.check_remote_token(token))
+        # Non-réaffichage : un second appel sans régénération est refusé,
+        # et l'état ne contient jamais le jeton.
+        with self.assertRaises(milo_api.Bad) as cm:
+            milo_api.handle(app, "POST", "/api/milo/remote/token", {}, lambda: {})
+        self.assertEqual(cm.exception.code, 409)
+        st = milo_api.handle(app, "GET", "/api/milo/remote", {}, lambda: {})
+        self.assertTrue(st["has_token"])
+        self.assertNotIn(token, json.dumps(st))
+        # Régénération explicite : nouveau jeton, l'ancien ne marche plus.
+        r2 = milo_api.handle(app, "POST", "/api/milo/remote/token", {},
+                             lambda: {"regenerate": True})
+        self.assertNotEqual(r2["token"], token)
+        self.assertFalse(self.milo.check_remote_token(token))
+        self.assertTrue(self.milo.check_remote_token(r2["token"]))
 
     def test_remote_refuses_public_bind(self):
         with self.assertRaises(ValueError):

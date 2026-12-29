@@ -877,6 +877,13 @@ class Milo:
             self.keys.set("milo_remote_token", token)
         return token
 
+    def regenerate_remote_token(self):
+        """Nouveau jeton d'accès distant : l'ancien cesse aussitôt de fonctionner.
+        La valeur n'est renvoyée qu'à l'appelant, une seule fois, jamais journalisée."""
+        token = secrets.token_urlsafe(32)
+        self.keys.set("milo_remote_token", token)
+        return token
+
     def check_remote_token(self, presented):
         token = self.remote_token()
         return bool(token) and bool(presented) and secrets.compare_digest(presented, token)
