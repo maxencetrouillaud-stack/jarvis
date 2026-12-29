@@ -84,9 +84,21 @@ l'abonnement ne couvre pas les appels API.
 ### Pages IA (semi-automatique)
 
 Navigateur → bouton « Pages IA » : une page ouverte pour Claude, ChatGPT,
-Gemini et Qwen (d'autres IA ajoutables par nom + adresse https). Vous vous
-connectez une fois à chaque compte, la session reste sur votre PC ; Milo ne
-voit ni ne stocke aucun mot de passe. Pour chaque tâche, Milo prépare le
+Gemini et Qwen (d'autres IA ajoutables par nom + adresse https). Chaque page
+a deux boutons : « Ouvrir dans Milo » (navigateur intégré, profil persistant)
+et « Ouvrir dans mon navigateur » (votre Chrome/Edge habituel), plus
+« Se connecter dans Milo » (0.9.2) : une vraie fenêtre Edge/Chrome visible
+s'ouvre sur votre PC avec le profil persistant de Milo, vous vous connectez
+vous-même (Milo ne voit pas le mot de passe), puis « J'ai fini : revenir
+dans Milo » referme la fenêtre et la session reste dans Milo, réutilisée en
+semi-automatique. C'est le chemin recommandé pour Gemini/Google : Google
+refuse la connexion dans le navigateur intégré invisible/piloté (« ce
+navigateur n'est pas assez sécurisé »). Limite honnête : Google peut quand
+même refuser dans la fenêtre visible ; dans ce cas le secours reste
+« Ouvrir dans mon navigateur », où vous êtes déjà connecté à Google (le
+résultat revient alors par collage). Aucun drapeau furtif ni protection
+désactivée : Milo ne cache pas ce qu'il est. Vous vous connectez une fois à chaque compte, la session reste sur
+votre PC ; Milo ne voit ni ne stocke aucun mot de passe. Pour chaque tâche, Milo prépare le
 prompt exact (« Préparer l'envoi », « Copier le prompt »), vous collez et
 envoyez vous-même, puis « Va chercher le résultat » rouvre la page et la zone
 de collage : vous collez la réponse, la tâche passe terminée et l'assemblage
@@ -150,7 +162,10 @@ avec l'aperçu des sites fabriqués (panneau de droite, sans internet).
 Recherche tapée dans la barre d'adresse : **Google par défaut** en mode
 Chromium (0.9.1 ; moteur changeable dans Réglages → Navigateur, DuckDuckGo
 reste en option) ; Wikipédia uniquement en mode Lecture, sans clé ni token.
-Les Pages IA s'ouvrent comme des onglets Chromium ordinaires.
+Les Pages IA s'ouvrent au choix comme des onglets Chromium de Milo ou
+« Ouvrir dans mon navigateur » (secours), ou fenêtre visible de connexion
+« Se connecter dans Milo » avec le même profil persistant (recommandé pour
+Gemini/Google, voir Pages IA ci-dessus).
 
 ## Artefacts, images, anciens projets
 

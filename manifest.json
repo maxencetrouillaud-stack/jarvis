@@ -1,7 +1,7 @@
 {
  "app": "jarvis",
- "version": "0.9.1",
- "notes": "Navigateur intégré : Google moteur de recherche par défaut (DuckDuckGo reste en option dans Réglages > Navigateur).",
+ "version": "0.9.2",
+ "notes": "Se connecter aux Pages IA dans Milo : fenetre Edge/Chrome visible avec le profil de Milo (Google refusait le navigateur invisible), session gardee dans Milo, secours Ouvrir dans mon navigateur.",
  "published": "2026-12-29",
  "files": {
   "Installer Jarvis.bat": {
@@ -13,8 +13,8 @@
    "size": 426
   },
   "README.md": {
-   "sha256": "0c6cbee2a2377af2aa4d5842b59f9b46fb4509c744f6ef0353e80657a0cee7e7",
-   "size": 12071
+   "sha256": "55afee2ad5ed0b45a4c13619597868586c67a3c075d7577b8f8d5d770168d707",
+   "size": 13247
   },
   "install.ps1": {
    "sha256": "0b6372d629e8c0604269d3b0a7d7fd02fc5d3aef45e1660dfda4ba82ed5a29cc",
@@ -29,7 +29,7 @@
    "size": 27304
   },
   "jarvis_core/__init__.py": {
-   "sha256": "a4dd438c3bdfebeacf27396b9c8e1084bbfceffcd546599153066b71a32100b7",
+   "sha256": "2d0734711eeb967b95cc66f5989b18e5c1cb804982e561a78507bf9a127e25a9",
    "size": 102
   },
   "jarvis_core/__main__.py": {
@@ -49,8 +49,8 @@
    "size": 32817
   },
   "jarvis_core/browser.py": {
-   "sha256": "16ba4ae36c8761c2d63dd26d19db58d426f742c1cfea06dbfec6e0c8ebd53875",
-   "size": 41068
+   "sha256": "1e9d594ecf6b9a76f6edbf57c25fde966205e355fc008572fe14e8aed032ede5",
+   "size": 44333
   },
   "jarvis_core/config.py": {
    "sha256": "a8df612c59fe6703515b3b0017d0aee3c8b0fde391bc176c3506dad38f99e0ea",
@@ -77,8 +77,8 @@
    "size": 35615
   },
   "jarvis_core/milo.py": {
-   "sha256": "55e9c53672ea42e028d79c2add685ae356592efaea8e341e0682aa6ab7019d33",
-   "size": 127973
+   "sha256": "d030ca6bfa59db83ff74ae5fddf91727263a2a494de16846eceaa0cffea1c24e",
+   "size": 129169
   },
   "jarvis_core/milo_api.py": {
    "sha256": "ecacc8dfd65468104c56612cd114269504d40379cbbb170563a771c91e53962e",
@@ -93,8 +93,8 @@
    "size": 41484
   },
   "jarvis_core/studio_api.py": {
-   "sha256": "083b6a06bd5df537594ae1ee65d707dad8140e442c7febbaeb0a6938dda7b408",
-   "size": 16164
+   "sha256": "71d3b695105798a6f57eef611ff887a152a11b5dd4fef851aff1be64f2bdba0d",
+   "size": 16605
   },
   "jarvis_core/updater.py": {
    "sha256": "dd832d2b141b80318b91c3001d63603723c55b0b0bccf1b54d437309ea54fa62",
@@ -109,7 +109,7 @@
    "size": 24887
   },
   "package.json": {
-   "sha256": "06af30a290a54c1badce01ad2fe273fffd94c2d73fcbb2fd96beb5fe5e97f410",
+   "sha256": "11beedb00660d36b2b47a3d50cbcfa6eae02941fe449cf90bd82e7e0dfe7836f",
    "size": 633
   },
   "run.py": {
@@ -137,8 +137,8 @@
    "size": 30547
   },
   "tests/test_milo.py": {
-   "sha256": "fca3b34b73927cdb3c2b330fc4832bc033d8bab02fa64af67304ff898d3e9eaf",
-   "size": 57615
+   "sha256": "00dd5430c384448fc742e4d316f9e831f65089ae293109c8526af73e1d64310c",
+   "size": 59788
   },
   "tests/test_studio.py": {
    "sha256": "a530b3c0b6abfe4ab12fd91183230dfcfc70b078887834fc03e6b134b14cfe32",
@@ -161,8 +161,8 @@
    "size": 5327
   },
   "ui/browser.tsx": {
-   "sha256": "5d4069bd7fe6de9a25d702256ca3d02cedddf619248206f07d1ffff9f3f12ccd",
-   "size": 21267
+   "sha256": "7fe7a9d2e2d2795fd1ecd845cb9d96bad8a95ba2973891d78c21aea7d14c1f1f",
+   "size": 23435
   },
   "ui/chat.tsx": {
    "sha256": "41937975d0281e71fe6a427584c6a1be4189b150c2c6b7e3bb64b518e57a4ca8",
@@ -205,8 +205,8 @@
    "size": 46561
   },
   "web/app.js": {
-   "sha256": "b7d4032d06d3989f1362aa26b8ebb9b0a94f451d77dede051b280762c1a94893",
-   "size": 442020
+   "sha256": "17799a5ef66100e1098aeeee69dcfd8b2acc63b0774df4c683b757dd959bf249",
+   "size": 443879
   },
   "web/icon.svg": {
    "sha256": "565f170402e6bd608cfa9fb9712e7df88d8cb2163ede94e957d25a5c176e0c7d",
@@ -217,5 +217,5 @@
    "size": 387
   }
  },
- "ref": "496ca3d85d252a70f9f449225e33f242a4061530"
+ "ref": "78f5579ba2944a868e1452a938eb097a8d69c1a1"
 }

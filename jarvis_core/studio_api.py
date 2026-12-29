@@ -256,6 +256,16 @@ def handle(app, method, path, q, body):
         return br.start_install()
     if path == "/api/browser/test" and method == "POST":
         return br.test_chromium()
+    if path == "/api/browser/connect-window" and method == "POST":
+        try:
+            return br.open_connect_window(str(body().get("url") or ""))
+        except BrowserError as e:
+            raise Bad(400, str(e)) from None
+    if path == "/api/browser/connect-window/close" and method == "POST":
+        try:
+            return br.close_connect_window()
+        except BrowserError as e:
+            raise Bad(400, str(e)) from None
     m = re.match(r"^/api/browser/tabs/(t\d+)(/[\w-]+)?$", path)
     if m:
         tid, sub = m.group(1), m.group(2) or ""

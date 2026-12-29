@@ -522,6 +522,16 @@ class Milo:
         return {"id": pid, "provider": provider if provider in PROVIDER_LABELS else "",
                 "label": label, "url": url}
 
+    @staticmethod
+    def _prefer_system_browser(page):
+        """Google refuse la connexion dans un navigateur piloté/intégré
+        (« ce navigateur n'est pas assez sécurisé ») : pour Gemini/Google,
+        on met en avant l'ouverture dans le navigateur habituel de Maxence,
+        déjà connecté. Aucun contournement : c'est son vrai navigateur."""
+        host = (urlparse(str(page.get("url") or "")).hostname or "").lower()
+        return page.get("provider") == "gemini" or host == "google.com" \
+            or host.endswith(".google.com")
+
     def ai_pages(self):
         """Pages IA : les officielles + celles ajoutées par Maxence (nom + adresse)."""
         pages = [dict(p) for p in DEFAULT_AI_PAGES]
@@ -538,11 +548,19 @@ class Milo:
                 page["id"] = page["id"] + "-2"
             seen.add(page["id"])
             pages.append(page)
+        for page in pages:
+            page["prefer_system_browser"] = self._prefer_system_browser(page)
         return {"pages": pages,
                 "note": "Connectez-vous une fois à chaque compte dans sa page : la session "
-                        "reste dans le profil du navigateur de Milo, sur ce PC. Milo ne voit "
-                        "ni ne stocke aucun mot de passe, et n'envoie jamais rien tout seul : "
-                        "il prépare le prompt, vous décidez d'envoyer."}
+                        "reste sur ce PC. Milo ne voit ni ne stocke aucun mot de passe, et "
+                        "n'envoie jamais rien tout seul : il prépare le prompt, vous décidez "
+                        "d'envoyer. Pour Gemini/Google, cliquez « Se connecter dans "
+                        "Milo » : une vraie fenêtre de navigateur s'ouvre sur votre PC "
+                        "avec le profil de Milo, vous vous connectez vous-même, et la "
+                        "session reste ensuite dans Milo. Google refuse parfois la "
+                        "connexion dans le navigateur intégré invisible (« pas assez "
+                        "sécurisé ») ; s'il bloque encore dans la fenêtre visible, le "
+                        "secours est « Ouvrir dans mon navigateur »."}
 
     def add_ai_page(self, label, url):
         page = self._clean_ai_page(label, url)
