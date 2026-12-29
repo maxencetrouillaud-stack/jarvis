@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { UpdateSettings } from "./update";
 import { api, AppState, Backup, fmtBytes, fmtDate, Memory, Provider, Settings } from "./api";
-import { WorkspaceSettings } from "./workspace_settings";
+import { BrowserSettings } from "./workspace_settings";
 import { Icon, ModelSelect, Orb, Toggle } from "./common";
 import { frenchVoices, voiceSupport } from "./voice";
 
@@ -25,7 +25,7 @@ function Proposals({ toast, onChange }: { toast: (t: string, k?: string) => void
   return (
     <div className="card proposals">
       <h3>Mises à jour à valider ({items.length})</h3>
-      <p className="muted small">Pendant vos conversations, Milo a relevé des informations qui corrigent des souvenirs existants. Rien n'est remplacé sans votre accord (réglage modifiable dans Réglages › Cerveau central).</p>
+      <p className="muted small">Pendant vos conversations, Milo a relevé des informations qui corrigent des souvenirs existants. Rien n'est remplacé sans votre accord (réglage modifiable dans Paramètres).</p>
       {items.map((p) => (
         <div key={p.id} className="proposal">
           <div>{p.old_content && <p className="old"><span>Actuel</span>{p.old_content}</p>}
@@ -74,7 +74,7 @@ function Deleted({ toast, onChange }: { toast: (t: string, k?: string) => void; 
   );
 }
 
-export function MemoryView({ state, active, toast, refreshState, startAdd, editId, toSphere }: P & { startAdd?: boolean; editId?: number; toSphere?: () => void }) {
+export function MemoryView({ state, active, toast, refreshState, startAdd, editId }: P & { startAdd?: boolean; editId?: number }) {
   const [items, setItems] = useState<Memory[]>([]);
   const [q, setQ] = useState("");
   const [cat, setCat] = useState("");
@@ -136,15 +136,14 @@ export function MemoryView({ state, active, toast, refreshState, startAdd, editI
     <div className="panel">
       <header className="panel-head">
         <div><h2>Mémoire</h2>
-          <p className="muted">Mémoire personnelle : {st.memories} souvenir{st.memories > 1 ? "s" : ""} sur vous, vos préférences et vos projets, communs à tous les modèles. Les documents vont dans l'onglet Connaissances.
+          <p className="muted">Mémoire personnelle : {st.memories} souvenir{st.memories > 1 ? "s" : ""} sur vous, vos préférences et vos projets, communs à tous les modèles.
             {state.embedding_active
               ? ` Recherche sémantique : ${state.embedding_active} (${st.memories_semantic}/${st.memories} indexés).`
-              : " Recherche par mots, racines, synonymes et similarité locale ; un modèle d'embeddings (onglet Modèles) ajoute la recherche par le sens."}</p>
+              : " Recherche par mots, racines, synonymes et similarité locale ; un modèle d'embeddings (dans Modèles) ajoute la recherche par le sens."}</p>
           <p className="muted small">{(state.natures || []).map((n) => `${NATURE_LABEL[n]} : ${st.by_nature?.[n] || 0}`).join(" · ")}{st.projects ? ` · ${st.projects} projet${st.projects > 1 ? "s" : ""}` : ""}{st.versions ? ` · ${st.versions} version${st.versions > 1 ? "s" : ""} antérieure${st.versions > 1 ? "s" : ""} conservée${st.versions > 1 ? "s" : ""}` : ""}</p></div>
         <div className="row">
           {state.embedding_active && st.memories_semantic < st.memories &&
             <button className="btn" onClick={reindex}><Icon name="refresh" /> Indexer</button>}
-          {toSphere && <button className="btn" onClick={toSphere}><Icon name="target" /> Sphère 3D</button>}
           <button className="btn primary" onClick={() => setEditing({ content: "", category: "divers", importance: 3, kind: "durable", nature: "", project: "" })}><Icon name="plus" /> Ajouter</button>
         </div>
       </header>
@@ -444,7 +443,7 @@ function HabitsCard({ active }: { active: boolean }) {
   return (
     <div className="card"><h3>Habitudes observées</h3>
       <p className="muted small">Statistiques calculées sur vos {h.messages} derniers messages — pas des souvenirs, rien n'est deviné.
-        {h.enough ? " Ce résumé est transmis au modèle (désactivable ci-dessus, Réglages › Cerveau central)." : ` Le résumé est établi à partir de ${h.min_messages} messages.`}</p>
+        {h.enough ? " Ce résumé est transmis au modèle (désactivable ci-dessus, dans Paramètres › Mémoire)." : ` Le résumé est établi à partir de ${h.min_messages} messages.`}</p>
       {h.summary && <p className="habits-sum">{h.summary}</p>}
       {h.messages > 0 && Object.entries(h.periods).map(([k, v]: any) => (
         <div key={k} className="bar"><span>{k}</span><div><i style={{ width: `${(v / maxP) * 100}%` }} /></div><b>{v}</b></div>))}
@@ -474,7 +473,7 @@ export function SettingsView({ state, setState, toast, active }: P) {
 
   return (
     <div className="panel">
-      <header className="panel-head"><div><h2>Paramètres</h2><p className="muted">Identité, comportement, outils et sauvegardes.</p></div></header>
+      <header className="panel-head"><div><h2>Paramètres</h2><p className="muted">Identité, voix, accès distant, navigateur, mises à jour et sauvegardes.</p></div></header>
 
       <div className="card">
         <h3>Identité et personnalité</h3>
@@ -499,8 +498,6 @@ export function SettingsView({ state, setState, toast, active }: P) {
           hint="Après chaque réponse, un appel supplémentaire au modèle utilitaire relève ce qui mérite d'être retenu." onChange={(v) => patch({ memory_auto_extract: v })} />
         <Toggle checked={s.search_past_conversations} label="Consulter les anciennes conversations"
           hint="Les passages d'anciennes discussions en rapport avec la question sont transmis au modèle." onChange={(v) => patch({ search_past_conversations: v })} />
-        <Toggle checked={s.deep_mode_default} label="Réflexion approfondie par défaut"
-          hint="Plan, réponse, vérification, correction : plus fiable sur les problèmes difficiles, mais 3 à 4 appels au lieu d'un. S'applique aux nouvelles fenêtres." onChange={(v) => patch({ deep_mode_default: v })} />
         <div className="form three">
           <label>Créativité (température) : {s.temperature.toFixed(1)}
             <input type="range" min={0} max={1.5} step={0.1} value={s.temperature} onChange={(e) => patch({ temperature: +e.target.value })} /></label>
@@ -514,25 +511,8 @@ export function SettingsView({ state, setState, toast, active }: P) {
       </div>
 
       <div className="card">
-        <h3>Cerveau central</h3>
-        <p className="muted small">Chaque demande est analysée (objectif, complexité, ressources utiles), puis traitée avec la stratégie la plus adaptée. Le détail est visible sous chaque réponse (« Détail »).</p>
+        <h3>Mémoire</h3>
         <div className="form three">
-          <label>Tâches complexes
-            <select className="select" value={s.orchestrator_decompose} onChange={(e) => patch({ orchestrator_decompose: e.target.value })}>
-              <option value="auto">Découper en étapes exécutées dans l'ordre</option><option value="jamais">Répondre en un seul passage</option></select></label>
-          <label>Vérification par un second appel
-            <select className="select" value={s.orchestrator_verify} onChange={(e) => patch({ orchestrator_verify: e.target.value })}>
-              <option value="auto">Tâches complexes et réflexion approfondie</option><option value="toujours">Toujours (plus lent, plus coûteux)</option>
-              <option value="jamais">Seulement en réflexion approfondie</option></select></label>
-          <label>Étapes au plus
-            <select className="select" value={s.orchestrator_max_steps} onChange={(e) => patch({ orchestrator_max_steps: +e.target.value })}>
-              {[3, 4, 5, 6, 8].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
-          <label>Appels aux modèles au plus par réponse
-            <select className="select" value={s.orchestrator_max_calls} onChange={(e) => patch({ orchestrator_max_calls: +e.target.value })}>
-              {[6, 8, 12, 16, 24].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
-          <label>Durée maximale des étapes
-            <select className="select" value={s.orchestrator_max_seconds} onChange={(e) => patch({ orchestrator_max_seconds: +e.target.value })}>
-              {[60, 120, 300, 600].map((n) => <option key={n} value={n}>{n / 60} min</option>)}</select></label>
           <label>Souvenir corrigé par une conversation
             <select className="select" value={s.memory_update_mode} onChange={(e) => patch({ memory_update_mode: e.target.value })}>
               <option value="valider">Me demander de valider</option><option value="auto">Mettre à jour (ancienne version gardée)</option></select></label>
@@ -544,10 +524,9 @@ export function SettingsView({ state, setState, toast, active }: P) {
       </div>
 
       <RemoteSettings state={state} patch={patch} toast={toast} active={active} />
-      <WorkspaceSettings state={state} patch={patch} toast={toast} active={active} />
+      <BrowserSettings state={state} patch={patch} toast={toast} active={active} />
       <UpdateSettings state={state} patch={patch} toast={toast} />
       <VoiceSettings state={state} patch={patch} toast={toast} />
-      <AppsSettings state={state} patch={patch} toast={toast} active={active} />
 
       <HabitsCard active={active} />
 
@@ -637,7 +616,7 @@ function RemoteSettings({ state, patch, toast, active }: { state: AppState; patc
   );
 }
 
-// ---------------------------------------------------------------- Voix et applications
+// ---------------------------------------------------------------- Voix
 function VoiceSettings({ state, patch, toast }: { state: AppState; patch: (p: any, msg?: string) => void; toast: (t: string, k?: string) => void }) {
   const s = state.settings as any;
   const sup = voiceSupport();
@@ -684,34 +663,7 @@ function VoiceSettings({ state, patch, toast }: { state: AppState; patch: (p: an
             {[6, 12, 20, 40].map((n) => <option key={n} value={n}>{n} secondes</option>)}</select></label>
       </div>
       <div className="row"><button className="btn" onClick={test} disabled={!sup.tts}><Icon name="volume" /> Écouter la voix</button>
-        <span className="muted small">Commandes reconnues sans passer par le modèle : « nouvelle conversation », « ouvre la mémoire / les connaissances / les réglages », « mode silencieux », « stop », « lance » + une application autorisée.</span></div>
-    </div>
-  );
-}
-
-function AppsSettings({ state, patch, toast, active }: { state: AppState; patch: (p: any, msg?: string) => void; toast: (t: string, k?: string) => void; active: boolean }) {
-  const apps: { name: string; target: string }[] = (state.settings as any).apps || [];
-  const [name, setName] = useState("");
-  const [target, setTarget] = useState("");
-  const [log, setLog] = useState<any[]>([]);
-  useEffect(() => { if (active) api("GET", "/api/actions").then(setLog).catch(() => {}); }, [active, apps.length]);
-  return (
-    <div className="card">
-      <h3>Applications que {state.settings.assistant_name} peut lancer</h3>
-      <p className="muted small">À la voix : « lance Excel », « ouvre la calculatrice ». Seules les applications de cette liste peuvent être lancées, sans paramètre. La cible est un programme (<code>excel.exe</code>), un chemin complet ou une adresse web.</p>
-      {apps.length === 0 ? <p className="muted small">Aucune application autorisée.</p> : (
-        <table className="table"><tbody>{apps.map((a) => (
-          <tr key={a.name}><td><b>{a.name}</b></td><td className="muted"><code>{a.target}</code></td>
-            <td className="right nowrap">
-              <button className="btn" onClick={async () => { try { const r = await api("POST", "/api/apps/launch", { query: a.name }); toast(r.launched ? `${a.name} lancé.` : r.error || "Échec du lancement.", r.launched ? "info" : "error"); api("GET", "/api/actions").then(setLog); } catch (e: any) { toast(e.message, "error"); } }}>Essayer</button>{" "}
-              <button className="icon-btn" aria-label={`Retirer ${a.name}`} title="Retirer" onClick={() => patch({ apps: apps.filter((x) => x.name !== a.name) })}><Icon name="trash" size={15} /></button></td></tr>))}</tbody></table>)}
-      <div className="row wrap">
-        <input className="input grow" placeholder="Nom à prononcer (ex. SolidWorks)" value={name} onChange={(e) => setName(e.target.value)} aria-label="Nom de l'application" />
-        <input className="input mono grow" placeholder="Cible (ex. C:\\Program Files\\…\\SLDWORKS.exe)" value={target} onChange={(e) => setTarget(e.target.value)} aria-label="Cible de l'application" />
-        <button className="btn primary" disabled={!name.trim() || !target.trim()} onClick={() => { patch({ apps: [...apps, { name, target }] }); setName(""); setTarget(""); }}><Icon name="plus" /> Ajouter</button>
-      </div>
-      {log.length > 0 && (<><h4>Dernières actions</h4>
-        <table className="table"><tbody>{log.slice(0, 8).map((l) => <tr key={l.id}><td className="muted nowrap">{fmtDate(l.at)}</td><td>{l.detail}</td><td className="right">{l.ok ? <span className="pill ok">fait</span> : <span className="pill err">échec</span>}</td></tr>)}</tbody></table></>)}
+        <span className="muted small">Commandes reconnues sans passer par le modèle : « nouvelle conversation », « ouvre la mémoire / les réglages / le navigateur », « mode silencieux », « stop ».</span></div>
     </div>
   );
 }

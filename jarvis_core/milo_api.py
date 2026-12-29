@@ -44,6 +44,16 @@ def handle(app, method, path, q, body):
             return milo.project_file(m.group(1), unquote(m.group(2)), sign=sign)
         except ValueError as e:
             raise Bad(404, str(e)) from None
+    # Chat du projet, comme Claude : Maxence écrit la modification à gauche,
+    # Milo répartit les tâches et le résultat final se met à jour à droite.
+    m = re.match(r"^/api/milo/projects/([\w-]+)/chat$", path)
+    if m and method == "POST":
+        b = body() or {}
+        try:
+            milo.chat_message(m.group(1), str(b.get("text") or ""))
+        except ValueError as e:
+            raise Bad(400, str(e)) from None
+        return milo.project_detail(m.group(1), sign=sign)
     m = re.match(r"^/api/milo/projects/([\w-]+)(/run)?$", path)
     if m:
         if m.group(2) and method == "POST":

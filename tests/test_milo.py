@@ -1027,3 +1027,60 @@ class MiloAgentsTest(unittest.TestCase):
         ui = (Path(__file__).resolve().parent.parent / "ui/milo.tsx").read_text(encoding="utf-8")
         self.assertIn("Agents planifiés", ui)
         self.assertIn("Confirmer et ouvrir la page", ui)
+
+
+class MiloProjectChatMigrationTest(unittest.TestCase):
+    """0.9.0 : projets comme Claude (chat dédié) + migration anciens projets."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name)
+        self.home = home
+        self.settings = Settings(home / "settings.json")  # mode gratuit par défaut
+        self.milo = Milo(self.settings, SecretStore(home / "keys.json"),
+                         FakeBrain(models=["ollama:qwen3:4b", "gemini:gemini-helium",
+                                           "qwen:qwen-flash"]), home)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_project_has_chat_and_modification_updates_final_free(self):
+        project = self.milo.create("Crée un petit site compteur")
+        self.assertTrue(project["chat"])
+        self.milo.run(project["id"])
+        out = self.milo.chat_message(project["id"], "Mets le bouton en vert", launch=False)
+        self.assertEqual(out["chat"][-2]["role"], "user")
+        self.assertIn("vert", out["chat"][-2]["text"])
+        self.assertGreater(len(out["tasks"]), len(project["tasks"]))
+        done = self.milo.run(project["id"])
+        self.assertEqual(done["status"], "terminé")
+        self.assertEqual(done["spent_usd"], 0.0)  # mode gratuit
+        self.assertTrue(done["final"]["message"])
+        self.assertIn("Résultat final mis à jour", done["chat"][-1]["text"])
+
+    def test_migrate_legacy_projects_no_loss_idempotent(self):
+        from jarvis_core import memory as mem
+        from jarvis_core.workspace import Workspace
+        store = mem.Store(self.home / "jarvis.db")
+        ws = Workspace(store, self.home)
+        old = ws.create_project("Mon jeu de vélo", "Finir le niveau 2")
+        ws.update_project(old["id"], {"notes": "Penser au freinage"})
+        with store.lock:
+            store.db.execute("INSERT INTO conversations(id,title,created,updated,project_id) "
+                             "VALUES('c1','Discussion vélo',1,2,?)", (old["id"],))
+            store.db.execute("INSERT INTO messages(conv_id,role,content,created) "
+                             "VALUES('c1','user','Ajoute un saut',3)")
+            store.db.commit()
+        out = self.milo.migrate_legacy_projects(ws, store)
+        self.assertEqual(out["migrated"], 1)
+        self.assertTrue(Path(out["backup"]).is_file())
+        projects = self.milo.list_projects()
+        mig = [p for p in projects if p.get("legacy_id") == old["id"]]
+        self.assertEqual(len(mig), 1)
+        detail = self.milo.project_detail(mig[0]["id"])
+        texts = " ".join(m["text"] for m in detail["chat"])
+        self.assertIn("Ajoute un saut", texts)
+        self.assertIn("freinage", detail["tasks"][0]["result"])
+        # Anciennes données intactes + migration idempotente (retour arrière possible)
+        self.assertIsNotNone(ws.project(old["id"]))
+        self.assertEqual(self.milo.migrate_legacy_projects(ws, store)["migrated"], 0)

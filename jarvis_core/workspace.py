@@ -1,5 +1,7 @@
-"""Espace de travail commun : projets, ressources (images, fichiers, sources, téléchargements), journal des agents
-et bus d'événements partagés par le navigateur, les artefacts, le générateur d'images et les missions.
+"""Espace de travail commun : anciens projets, ressources (images, fichiers, sources, téléchargements)
+et bus d'événements partagés par le navigateur, les artefacts affichés et le générateur d'images.
+Les tables missions/agent_log et les colonnes mission_id sont conservées telles quelles pour
+les bases existantes (données anciennes non effacées) ; plus rien ne crée de mission (0.9.0).
 
 Tout est rangé dans la base existante (jarvis.db) : un seul système de projets, une seule sauvegarde.
 Les fichiers vont dans <données>/files/<type>/ ; ils sont dédupliqués par empreinte SHA-256.
@@ -56,7 +58,7 @@ def _now():
 
 
 class EventBus:
-    """Événements partagés entre modules (missions, navigateur, images, artefacts, agents).
+    """Événements partagés entre modules (navigateur, images, artefacts).
 
     Les abonnés lisent la suite d'événements depuis un numéro donné : aucun abonné lent ne bloque un module."""
 

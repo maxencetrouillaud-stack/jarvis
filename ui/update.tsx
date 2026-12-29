@@ -97,7 +97,7 @@ export function UpdateSettings({ state, patch, toast }: { state: AppState; patch
           try { setU(await api("POST", "/api/update/rollback", {})); await restartJarvis(toast); } catch (e: any) { toast(e.message, "error"); }
         }}>Revenir à la version {u.previous}</button>}
       </div>
-      <p className="muted small">Seuls les fichiers modifiés sont téléchargés ; l'empreinte de chacun est vérifiée avant de remplacer quoi que ce soit, et la version actuelle est gardée pour pouvoir revenir en arrière. Vos données (mémoire, connaissances, clés, réglages) ne sont jamais touchées. Application : <code>{u.app_dir}</code></p>
+      <p className="muted small">Seuls les fichiers modifiés sont téléchargés ; l'empreinte de chacun est vérifiée avant de remplacer quoi que ce soit, et la version actuelle est gardée pour pouvoir revenir en arrière. Vos données (mémoire, clés, réglages) ne sont jamais touchées. Application : <code>{u.app_dir}</code></p>
       <Toggle checked={s.update_check} label="Chercher les mises à jour automatiquement"
         hint="Au démarrage puis toutes les 6 heures. L'installation attend toujours votre clic." onChange={(x) => patch({ update_check: x })} />
     </div>

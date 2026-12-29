@@ -104,7 +104,7 @@ function SitePanel({ sites, idx, setIdx, onClose }: any) {
  *  entre les IA, choisit le niveau de modèle selon la difficulté et tient le budget.
  *  Vue globale : tous les projets et tout ce que les IA produisent (réponses,
  *  images, fichiers, résumé) sont regroupés ici, au même endroit. */
-export function MiloView({ toast, active, openUrl }: { toast: Toast; active: boolean; openUrl?: (url: string) => void }) {
+export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toast; active: boolean; openUrl?: (url: string) => void; openProjectId?: { id: string; n: number } | null }) {
   const [idea, setIdea] = useState("");
   const [plan, setPlan] = useState<any>(null);
   const [projects, setProjects] = useState<any[]>([]);
@@ -114,6 +114,7 @@ export function MiloView({ toast, active, openUrl }: { toast: Toast; active: boo
   const [panelOpen, setPanelOpen] = useState(true);
   const [fileSite, setFileSite] = useState<any>(null);
   const [busy, setBusy] = useState(false);
+  const [chatText, setChatText] = useState("");
   const [prompts, setPrompts] = useState<Record<string, string>>({});
   const [pastes, setPastes] = useState<Record<string, string>>({});
   const [imp, setImp] = useState({ title: "", content: "", github_url: "" });
@@ -180,6 +181,15 @@ export function MiloView({ toast, active, openUrl }: { toast: Toast; active: boo
     } catch (e: any) { toast(e.message, "error"); }
   };
   const openProject = (id: string) => { setPreview(null); setFileSite(null); setSiteIdx(0); setPanelOpen(true); loadCur(id); };
+  useEffect(() => { if (openProjectId?.id) openProject(openProjectId.id); }, [openProjectId?.n]);
+  const sendChat = async () => {
+    if (!cur || !chatText.trim()) return;
+    try {
+      setCur(await api("POST", `/api/milo/projects/${cur.id}/chat`, { text: chatText }));
+      setChatText(""); setPanelOpen(true); loadList();
+      toast("Modification notée : Milo répartit les tâches, le résultat final se mettra à jour à droite.");
+    } catch (e: any) { toast(e.message, "error"); }
+  };
   const openFile = async (f: any) => {
     try {
       const got = await api<any>("GET", `/api/milo/projects/${cur.id}/files/${encodeURIComponent(f.path)}`);
@@ -433,7 +443,7 @@ export function MiloView({ toast, active, openUrl }: { toast: Toast; active: boo
         {projects.length === 0 && <p className="muted small">Aucun projet Milo pour le moment.</p>}
         <div className="plist">{projects.map((p) => (
           <button key={p.id} className="bitem" onClick={() => openProject(p.id)}>
-            <b>{p.idea}</b>
+            <b>{p.title || p.idea}</b>
             <i>{p.status} · créé le {fmtDate(p.created)} · mis à jour le {fmtDate(p.updated)} ·{" "}
               {p.progress ? `${p.progress.done}/${p.progress.total} tâches` : ""} ·{" "}
               coût {money(p.spent_usd)} / estimé {money(p.estimate_usd)}</i>
@@ -448,6 +458,27 @@ export function MiloView({ toast, active, openUrl }: { toast: Toast; active: boo
         <p className="muted small">État : {cur.status} · estimé {money(cur.estimate_usd)} ·
           dépensé {money(cur.spent_usd)} · créé le {fmtDate(cur.created)} · mis à jour le {fmtDate(cur.updated)}</p>
         <Progress p={cur.progress} />
+        <div className="milo-chat" aria-label="Chat du projet">
+          <h4>Chat du projet</h4>
+          <p className="muted small">Comme dans Claude : écris ici les modifications que tu veux,
+            Milo répartit les tâches entre les IA et le résultat final se met à jour à droite.</p>
+          <div className="milo-chat-msgs">
+            {(cur.chat || []).map((m: any, i: number) => (
+              <div key={i} className={`milo-msg ${m.role === "user" ? "me" : "milo"}`}>
+                <b>{m.role === "user" ? "Toi" : "Milo"}</b>
+                <Markdown text={m.text} />
+              </div>))}
+            {["en cours", "planifié"].includes(cur.status) &&
+              <p className="muted small">Milo travaille : les IA font chacune leur point fort…</p>}
+          </div>
+          <div className="row">
+            <textarea className="input" rows={2} value={chatText}
+              onChange={(e) => setChatText(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); } }}
+              placeholder="Ex. « mets le bouton en vert et ajoute un niveau 2 »" />
+            <button className="btn primary" disabled={!chatText.trim()} onClick={sendChat}>Envoyer</button>
+          </div>
+        </div>
         {cur.import_summary && <div className="milo-resume">
           <h4>État du projet importé{cur.import_source ? ` (${cur.import_source})` : ""}</h4>
           <p className="small">{cur.import_summary}</p>

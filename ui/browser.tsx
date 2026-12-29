@@ -19,20 +19,21 @@ const KEYS = new Set(["Enter", "Backspace", "Tab", "Escape", "ArrowUp", "ArrowDo
   "Home", "End", "PageUp", "PageDown"]);
 
 /** Navigateur intégré : onglets (les vôtres et ceux de l'agent), mode lecture ou vrai Chromium affiché en direct. */
-export function BrowserView({ toast, active, openUrl, askJarvis, goSettings }: {
+export function BrowserView({ toast, active, openUrl, openSide, askJarvis, goSettings }: {
   toast: Toast; active: boolean; openUrl: { url: string; n: number } | null;
+  /** accès « Pages IA » de la colonne de gauche : ouvre directement le panneau des pages IA */
+  openSide?: { side: "pagesia" | ""; n: number } | null;
   askJarvis: (text: string, tabId: string) => void; goSettings: () => void;
 }) {
   const [st, setSt] = useState<BState | null>(null);
   const [cur, setCur] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab | null>(null);
   const [addr, setAddr] = useState("");
-  const [side, setSide] = useState<"" | "historique" | "favoris" | "telechargements" | "agent" | "pagesia">("");
+  const [side, setSide] = useState<"" | "historique" | "favoris" | "telechargements" | "pagesia">("");
   const [aiPages, setAiPages] = useState<any>(null);
   const [newPage, setNewPage] = useState({ label: "", url: "" });
   const [history, setHistory] = useState<any[]>([]);
   const [downloads, setDownloads] = useState<Resource[]>([]);
-  const [agentLog, setAgentLog] = useState<any[]>([]);
   const [frame, setFrame] = useState<string>("");
   const [follow, setFollow] = useState(true);   // suivre automatiquement l'onglet de l'agent qui travaille
   const box = useRef<HTMLDivElement>(null);
@@ -53,12 +54,13 @@ export function BrowserView({ toast, active, openUrl, askJarvis, goSettings }: {
   }, [active]);
   useEffect(() => { loadTab(cur); setFrame(""); }, [cur]);
   useEffect(() => { if (openUrl && active) newTab(openUrl.url); }, [openUrl]);
+  useEffect(() => {   // entrée « Pages IA » de la colonne de gauche
+    if (!openSide || !active) return;
+    if (openSide.side === "pagesia") { setSide("pagesia"); api("GET", "/api/milo/ai-pages").then(setAiPages).catch(() => setAiPages(null)); }
+  }, [openSide]);
 
   useEvents((e) => {
-    if (!active || e.topic !== "browser") {
-      if (active && e.topic === "agent" && side === "agent") setAgentLog((l) => [e, ...l].slice(0, 80));
-      return;
-    }
+    if (!active || e.topic !== "browser") return;
     if (e.action === "installation") { loadState(); return; }
     if (e.action === "ouvert" || e.action === "fermé") loadState();
     if (e.owner === "agent" && follow && e.action === "ouvert") setCur(e.tab_id);
@@ -118,12 +120,11 @@ export function BrowserView({ toast, active, openUrl, askJarvis, goSettings }: {
       setSt((s) => s && { ...s, favorites: favs });
     } catch (e: any) { toast(e.message, "error"); }
   };
-  const openSide = async (s: typeof side) => {
+  const toggleSide = async (s: typeof side) => {
     const next = side === s ? "" : s;
     setSide(next);
     if (next === "historique") setHistory(await api("GET", "/api/browser/history").catch(() => []));
     if (next === "telechargements") setDownloads(await api("GET", "/api/resources?kind=telechargement").catch(() => []));
-    if (next === "agent") setAgentLog(await api("GET", "/api/agents/log?limit=60").catch(() => []));
     if (next === "pagesia") setAiPages(await api("GET", "/api/milo/ai-pages").catch(() => null));
   };
   const dl = async (url: string) => {
@@ -146,7 +147,7 @@ export function BrowserView({ toast, active, openUrl, askJarvis, goSettings }: {
         {(st?.tabs || []).map((t) => (
           <div key={t.id} className={`btab ${t.id === cur ? "on" : ""} ${t.owner === "agent" ? "agent" : ""}`}>
             <button role="tab" aria-selected={t.id === cur} onClick={() => setCur(t.id)} title={t.url}>
-              {t.owner === "agent" && <span className="agent-dot" title="Onglet ouvert par l'agent de Milo">IA</span>}
+              {t.owner === "agent" && <span className="agent-dot" title="Onglet ouvert par Milo">IA</span>}
               {t.engine === "chromium" && <Icon name="globe" size={12} />}
               <span>{t.title || "Nouvel onglet"}</span>
             </button>
@@ -155,8 +156,8 @@ export function BrowserView({ toast, active, openUrl, askJarvis, goSettings }: {
         ))}
         <button className="icon-btn" title="Nouvel onglet" aria-label="Nouvel onglet" onClick={() => newTab()}><Icon name="plus" size={16} /></button>
         <span className="grow" />
-        <label className="follow" title="Afficher automatiquement les pages ouvertes par l'agent de Milo">
-          <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> Suivre l'agent</label>
+        <label className="follow" title="Afficher automatiquement les pages ouvertes par Milo">
+          <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> Suivre Milo</label>
       </div>
       <div className="btool">
         <button className="icon-btn" aria-label="Précédente" disabled={!tab?.can_back} onClick={() => call("/back")}><Icon name="back" /></button>
@@ -180,12 +181,12 @@ export function BrowserView({ toast, active, openUrl, askJarvis, goSettings }: {
         <span className="sep" />
         <button className={`btn ${side === "pagesia" ? "primary" : ""}`} aria-pressed={side === "pagesia"}
           title="Pages IA : Claude, ChatGPT, Gemini, Qwen — connectez-vous une fois, la session reste"
-          onClick={() => openSide("pagesia")}>Pages IA</button>
-        {(["historique", "favoris", "telechargements", "agent"] as const).map((s) => (
+          onClick={() => toggleSide("pagesia")}>Pages IA</button>
+        {(["historique", "favoris", "telechargements"] as const).map((s) => (
           <button key={s} className={`icon-btn ${side === s ? "on" : ""}`} aria-pressed={side === s}
-            aria-label={{ historique: "Historique", favoris: "Liste des favoris", telechargements: "Téléchargements", agent: "Actions des agents" }[s]}
-            title={{ historique: "Historique", favoris: "Liste des favoris", telechargements: "Téléchargements", agent: "Actions des agents" }[s]}
-            onClick={() => openSide(s)}><Icon name={{ historique: "history", favoris: "star", telechargements: "download", agent: "activity" }[s]} /></button>))}
+            aria-label={{ historique: "Historique", favoris: "Liste des favoris", telechargements: "Téléchargements" }[s]}
+            title={{ historique: "Historique", favoris: "Liste des favoris", telechargements: "Téléchargements" }[s]}
+            onClick={() => toggleSide(s)}><Icon name={{ historique: "history", favoris: "star", telechargements: "download" }[s]} /></button>))}
       </div>
 
       <div className="bbody">
@@ -261,7 +262,6 @@ export function BrowserView({ toast, active, openUrl, askJarvis, goSettings }: {
                 try { setAiPages(await api("POST", "/api/milo/ai-pages", newPage)); setNewPage({ label: "", url: "" }); toast("Page IA ajoutée."); }
                 catch (e: any) { toast(e.message, "error"); }
               }}>Ajouter cette page IA</button></>}
-            {side === "agent" && <><h4>Actions des agents</h4>{agentLog.map((l: any, i) => <div key={l.id || l.log_id || i} className={`bitem log ${l.ok === false || l.ok === 0 ? "bad" : ""}`}><b>{l.action}</b><i>{l.agent}{l.detail ? ` — ${String(l.detail).slice(0, 120)}` : ""}</i></div>)}</>}
           </aside>
         )}
       </div>
@@ -275,8 +275,8 @@ function Home({ st, go, goSettings }: { st: BState | null; go: (u: string) => vo
     <div className="bhome">
       <Icon name="globe" size={40} />
       <h2>Navigateur de Milo</h2>
-      <p className="muted">Tapez une adresse ou une recherche. Les pages ouvertes par l'agent de Milo apparaissent en onglets marqués « IA ».</p>
-      {!st?.web_search && <div className="notice info slim"><Icon name="search" size={15} /><span>Recherche web générale : ajoutez une clé Brave Search (offre gratuite) dans Connaissances › Chercheur. Sans clé, les recherches en mode lecture se limitent à Wikipédia et aux sources scientifiques.</span></div>}
+      <p className="muted">Tapez une adresse ou une recherche. Les pages ouvertes par Milo apparaissent en onglets marqués « IA ».</p>
+      {!st?.web_search && <div className="notice info slim"><Icon name="search" size={15} /><span>Sans clé de recherche web, les recherches en mode lecture se limitent à Wikipédia et aux sources scientifiques. Le mode Chromium ouvre n'importe quelle adresse.</span></div>}
       {ch && ch.state !== "pret" && <div className="notice info slim"><Icon name="bolt" size={15} />
         <span>{ch.state === "a_verifier" ? "Le navigateur internet est installé mais pas encore vérifié sur ce PC : tapez une adresse, ou testez-le dans les Réglages."
           : ch.state === "erreur" ? `Le navigateur Chromium n'a pas démarré : ${ch.reason}`
