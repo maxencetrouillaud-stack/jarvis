@@ -103,13 +103,18 @@ désormais calculées localement par Milo.
 
 **Accès distant (Muse → Milo)** : désactivé par défaut. Pour que Muse, depuis
 votre téléphone, transmette un ordre à Milo sur ce PC : installez Tailscale sur le
-PC, mettez son adresse Tailscale dans `milo_remote_bind`, passez
-`milo_remote_enabled` à vrai, générez un jeton (route locale
-`POST /api/milo/remote/token`, stocké chiffré DPAPI) et transmettez-le à Muse par
-un canal sûr. Muse appelle alors `POST /milo/orders` avec
+PC et connectez-le à votre compte, puis dans Milo, **Réglages › Accès distant
+(Muse → Milo)** : activez l'accès, cliquez « Générer le jeton » (affiché une seule
+fois, avec bouton copier ; ensuite seul « jeton présent » est visible, jamais de
+réaffichage), redémarrez Milo, et lancez une seule fois sur le PC
+`tailscale serve --bg 8766`. Milo écoute uniquement sur 127.0.0.1, port 8766 ;
+Tailscale fait le pont en HTTPS sur votre réseau privé, rien n'est exposé sur
+Internet. Collez le jeton uniquement dans le formulaire sécurisé de Muse, jamais
+dans le chat. Muse appelle alors `POST /milo/orders` avec
 `Authorization: Bearer <jeton>` et suit l'avancement par `GET /milo/orders/<id>`.
-Le PC doit être allumé. N'exposez jamais ce port sur Internet public : Milo refuse
-les adresses publiques sauf réglage explicite `milo_remote_allow_public`.
+Régénérer le jeton invalide immédiatement l'ancien. Le PC doit être allumé.
+N'exposez jamais ce port sur Internet public : Milo refuse les adresses publiques
+sauf réglage explicite `milo_remote_allow_public`.
 
 ## Ce qui est terminé et testé
 

@@ -552,6 +552,7 @@ export function SettingsView({ state, setState, toast, active }: P) {
           hint="Transmet au modèle un résumé chiffré de vos habitudes (heures, types de demandes), calculé sur vos messages, à partir de 20 messages." onChange={(v) => patch({ habits_in_context: v })} />
       </div>
 
+      <RemoteSettings state={state} patch={patch} toast={toast} active={active} />
       <WorkspaceSettings state={state} patch={patch} toast={toast} active={active} />
       <UpdateSettings state={state} patch={patch} toast={toast} />
       <VoiceSettings state={state} patch={patch} toast={toast} />
@@ -573,6 +574,65 @@ export function SettingsView({ state, setState, toast, active }: P) {
             ))}</tbody></table>
         )}
       </div>
+    </div>
+  );
+}
+
+
+// ---------------------------------------------------------------- Accès distant (Muse -> Milo)
+function RemoteSettings({ state, patch, toast, active }: { state: AppState; patch: (p: any, msg?: string) => void; toast: (t: string, k?: string) => void; active: boolean }) {
+  const s = state.settings;
+  const [st, setSt] = useState<any>(null);
+  const [fresh, setFresh] = useState("");   // jeton fraîchement généré : affichage unique, jamais relu ensuite
+  const [busy, setBusy] = useState(false);
+  const load = () => api("GET", "/api/milo/remote").then(setSt).catch(() => {});
+  useEffect(() => { if (active) load(); }, [active]);
+  const gen = async (regenerate: boolean) => {
+    if (regenerate && !window.confirm("Régénérer le jeton ?\n\nL'ancien jeton cessera immédiatement de fonctionner : Muse ne pourra plus joindre Milo tant que le nouveau jeton ne lui aura pas été transmis.")) return;
+    setBusy(true);
+    try {
+      const r: any = await api("POST", "/api/milo/remote/token", regenerate ? { regenerate: true } : {});
+      setFresh(r.token); load();
+    } catch (e: any) { toast(e.message, "error"); }
+    setBusy(false);
+  };
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(fresh); toast("Jeton copié. Collez-le uniquement dans le formulaire sécurisé de Muse, jamais dans le chat."); }
+    catch { toast("Copie impossible : sélectionnez le jeton et copiez-le à la main.", "error"); }
+  };
+  const enabled = !!s.milo_remote_enabled;
+  const port = st?.port ?? s.milo_remote_port ?? 8766;
+  return (
+    <div className="card">
+      <h3>Accès distant (Muse → Milo)</h3>
+      <p className="muted small">Permet à Muse, depuis votre téléphone, de transmettre des projets à Milo sur ce PC, via votre réseau privé Tailscale. Milo écoute uniquement sur ce PC (127.0.0.1, port {port}) ; Tailscale fait le pont, rien n'est exposé sur Internet. Chaque ordre exige le jeton ci-dessous.</p>
+      <Toggle checked={enabled} label="Activer l'accès distant"
+        hint="Après activation (ou désactivation), redémarrez Milo pour que le changement prenne effet."
+        onChange={(v) => { patch({ milo_remote_enabled: v }, v ? "Accès distant activé : redémarrez Milo pour le démarrer." : "Accès distant désactivé : redémarrez Milo pour l'arrêter."); setTimeout(load, 400); }} />
+      <p className="muted small">
+        État : {enabled ? "activé" : "désactivé"} · {st?.running ? "en cours d'exécution" : "pas encore démarré (redémarrage de Milo nécessaire)"} · port {port} · {st?.has_token ? "jeton présent" : "aucun jeton"}
+      </p>
+      {fresh ? (
+        <div className="notice warn">
+          <span>
+            <b>Votre jeton (affiché une seule fois, il ne pourra pas être réaffiché) :</b><br />
+            <code style={{ wordBreak: "break-all" }}>{fresh}</code><br />
+            Copiez-le puis collez-le uniquement dans le formulaire sécurisé de Muse, jamais dans le chat.
+          </span>
+          <span className="row">
+            <button className="btn primary" onClick={copy}>Copier le jeton</button>
+            <button className="btn" onClick={() => setFresh("")}>J'ai copié, masquer</button>
+          </span>
+        </div>
+      ) : (
+        <div className="row">
+          {st?.has_token
+            ? <button className="btn" disabled={busy} onClick={() => gen(true)}>Régénérer le jeton</button>
+            : <button className="btn primary" disabled={busy} onClick={() => gen(false)}>Générer le jeton</button>}
+          {st?.has_token && <span className="muted small">Le jeton existant ne peut pas être réaffiché ; régénérez-en un si vous l'avez perdu.</span>}
+        </div>
+      )}
+      <p className="muted small">À faire une seule fois sur ce PC, dans un terminal : <code>tailscale serve --bg {port}</code> — cela relie Milo à votre réseau Tailscale en HTTPS, sans ouvrir de port sur Internet. Ensuite, redémarrez Milo.</p>
     </div>
   );
 }

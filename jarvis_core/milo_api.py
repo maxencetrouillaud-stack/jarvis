@@ -74,7 +74,14 @@ def handle(app, method, path, q, body):
                 "has_token": bool(milo.remote_token()),
                 "running": app.remote_httpd is not None}
     if path == "/api/milo/remote/token" and method == "POST":
-        # Le jeton n'est renvoyé qu'ici, à la demande explicite, pour être transmis
-        # à Muse par un canal sûr. Il reste stocké chiffré (DPAPI sous Windows).
-        return {"token": milo.remote_token(create=True)}
+        # Affichage unique : le jeton n'est renvoyé qu'au moment de sa génération
+        # (première fois, ou régénération explicitement confirmée). Ensuite, seul
+        # « jeton présent » est visible ; jamais de réaffichage, jamais de log.
+        b = body() or {}
+        if milo.remote_token() and not b.get("regenerate"):
+            raise Bad(409, "Un jeton existe déjà : il ne peut pas être réaffiché. "
+                           "Régénérez-en un nouveau si besoin (l'ancien cessera de fonctionner).")
+        token = (milo.regenerate_remote_token() if b.get("regenerate")
+                 else milo.remote_token(create=True))
+        return {"token": token, "has_token": True}
     return None
