@@ -22,7 +22,7 @@ export function JobsTable({ jobs, onRetry }: { jobs: Job[]; onRetry?: (j: Job) =
   );
 }
 
-/** Tableau de bord du cerveau : tout ce que Jarvis sait, d'où ça vient et ce qui demande votre attention. */
+/** Tableau de bord du cerveau : tout ce que Milo sait, d'où ça vient et ce qui demande votre attention. */
 export function Dashboard(c: Ctx) {
   const { kb, state, setState, toast, load } = c;
   const [d, setD] = useState<any | null>(null);
@@ -177,7 +177,7 @@ export function Dashboard(c: Ctx) {
       <Toggle checked={s.kb_auto_categorize} label="Classer automatiquement les documents importés"
         hint="Par le modèle utilitaire s'il répond, sinon d'après le vocabulaire du document. Un document sans vocabulaire reconnaissable reste non classé." onChange={(x) => patch({ kb_auto_categorize: x })} />
       <Toggle checked={s.kb_auto_links} label="Relier chaque nouvelle connaissance à ce qui existe déjà"
-        hint="À l'import, Jarvis cherche les documents et souvenirs au contenu proche et crée les connexions affichées dans la sphère." onChange={(x) => patch({ kb_auto_links: x })} />
+        hint="À l'import, Milo cherche les documents et souvenirs au contenu proche et crée les connexions affichées dans la sphère." onChange={(x) => patch({ kb_auto_links: x })} />
       <Toggle checked={s.kb_graph_auto} label="Extraire les relations entre concepts à l'import"
         hint="Un appel au modèle utilitaire par document (début du texte). Seules les relations dont les deux concepts figurent dans le texte sont gardées." onChange={(x) => patch({ kb_graph_auto: x })} />
       <Toggle checked={s.kb_require_validation} label="Demander mon accord avant d'ajouter une proposition"
@@ -253,18 +253,18 @@ export function Indexing(c: Ctx) {
   };
   return (<>
     <div className="card"><h3>Dossier de la bibliothèque</h3>
-      <p className="muted small">Indiquez un dossier de ce PC (cours, documentations, normes…). Jarvis indexe tous les fichiers lisibles qu'il contient, sous-dossiers compris, puis seulement les fichiers nouveaux ou modifiés. Un fichier retiré du dossier reste dans la base : il est seulement signalé.</p>
+      <p className="muted small">Indiquez un dossier de ce PC (cours, documentations, normes…). Milo indexe tous les fichiers lisibles qu'il contient, sous-dossiers compris, puis seulement les fichiers nouveaux ou modifiés. Un fichier retiré du dossier reste dans la base : il est seulement signalé.</p>
       <div className="row wrap">
         <input className="input mono grow" value={folder} placeholder="Ex. : C:\Users\Maxence\Documents\Cours" aria-label="Dossier de la bibliothèque" onChange={(e) => setFolder(e.target.value)} />
         <button className="btn primary" disabled={busy || !folder.trim()} onClick={scan}><Icon name="refresh" /> {busy ? "Analyse…" : "Analyser maintenant"}</button>
       </div>
       <Toggle checked={!!s.library_watch} label={`Réanalyser ce dossier toutes les ${s.library_scan_minutes} minutes`}
-        hint="Tant que Jarvis est ouvert. Sinon, l'analyse se fait seulement quand vous la demandez." onChange={(x) => patch({ library_watch: x })} />
+        hint="Tant que Milo est ouvert. Sinon, l'analyse se fait seulement quand vous la demandez." onChange={(x) => patch({ library_watch: x })} />
       {f.folder && (
         <ul className="facts">
           <li>Dossier réglé : <code>{f.folder}</code> {f.exists ? "" : <b className="warn-text">— introuvable sur ce PC</b>}</li>
           <li>{f.files} fichier(s) suivis · {f.indexed} indexé(s) · {f.errors} en erreur · {f.missing} absent(s) du dossier</li>
-          <li>Dernière analyse : {f.last_scan ? fmtDate(f.last_scan) : "pas encore depuis l'ouverture de Jarvis"}</li>
+          <li>Dernière analyse : {f.last_scan ? fmtDate(f.last_scan) : "pas encore depuis l'ouverture de Milo"}</li>
         </ul>)}
     </div>
     <div className="grid2">
@@ -281,7 +281,7 @@ export function Indexing(c: Ctx) {
         </div>
       </div>
       <div className="card"><h3>Connexions entre connaissances</h3>
-        <p className="muted small">{st.links} connexion(s). À chaque import, Jarvis relie le nouveau document aux documents et souvenirs dont le contenu est proche. Recalculez tout après avoir changé de modèle d'embeddings ou désactivé puis réactivé l'option.</p>
+        <p className="muted small">{st.links} connexion(s). À chaque import, Milo relie le nouveau document aux documents et souvenirs dont le contenu est proche. Recalculez tout après avoir changé de modèle d'embeddings ou désactivé puis réactivé l'option.</p>
         <div className="row"><button className="btn" onClick={() => post("/api/kb/rebuild-links", "Recalcul des connexions mis en file.")}><Icon name="refresh" /> Recalculer toutes les connexions</button></div>
       </div>
     </div>

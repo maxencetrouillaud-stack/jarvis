@@ -226,7 +226,7 @@ class ServerRoutes(unittest.TestCase):
 
         def call(method, path):
             req = urllib.request.Request(f"http://127.0.0.1:{httpd.server_address[1]}{path}", method=method, data=b"{}" if method == "POST" else None,
-                                         headers={"X-Jarvis-Token": a.token, "Content-Type": "application/json"})
+                                         headers={"X-Milo-Token": a.token, "Content-Type": "application/json"})
             try:
                 with op.open(req, timeout=20) as r:
                     return r.status, json.loads(r.read())

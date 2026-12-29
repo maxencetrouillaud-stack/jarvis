@@ -14,27 +14,32 @@ Dans PowerShell (menu Démarrer › « PowerShell »), coller :
 
     irm https://raw.githubusercontent.com/maxencetrouillaud-stack/jarvis/main/install.ps1 | iex
 
-Ou, depuis un dossier de Jarvis déjà extrait : double-cliquer sur `Installer Jarvis.bat`.
+Ou, depuis un dossier de Milo déjà extrait : double-cliquer sur `Installer Jarvis.bat`.
 
-L'installation copie Jarvis dans `%LOCALAPPDATA%\Programs\Jarvis`, crée les raccourcis « Milo » sur le Bureau
+L'installation copie Milo dans `%LOCALAPPDATA%\Programs\Jarvis`, crée les raccourcis « Milo » sur le Bureau
 et dans le menu Démarrer (icône bleue, sans fenêtre noire), l'inscrit dans « Applications installées » de Windows
 (désinstallation possible depuis Paramètres), puis le lance. Au premier démarrage : nom de l'assistant, votre prénom,
 puis une clé API (Claude, GPT, Gemini ou Qwen) ou Ollama pour un modèle local hors ligne.
 
-Fonctionnement de l'application : un clic sur le raccourci ouvre Jarvis dans sa propre fenêtre ; fermer la fenêtre
+Fonctionnement de l'application : un clic sur le raccourci ouvre Milo dans sa propre fenêtre ; fermer la fenêtre
 arrête le moteur au bout de 2 minutes (sauf indexation ou recherche en cours, qui se terminent d'abord).
 Journal du moteur : `%APPDATA%\Jarvis\jarvis.log`. `Lancer Jarvis.bat` reste utilisable (avec la fenêtre noire).
 
 ## Mises à jour
 
-Jarvis vérifie au démarrage puis toutes les 6 heures s'il existe une version plus récente sur
+Milo vérifie au démarrage puis toutes les 6 heures s'il existe une version plus récente sur
 https://github.com/maxencetrouillaud-stack/jarvis. Si oui, un bandeau propose « Installer la mise à jour » :
 - seuls les fichiers modifiés sont téléchargés ;
 - l'empreinte SHA-256 de chacun est vérifiée avant de remplacer quoi que ce soit (un fichier altéré annule tout) ;
 - la version actuelle est gardée : Réglages › Mises à jour › « Revenir à la version … » ;
-- Jarvis redémarre tout seul et la fenêtre se recharge ;
+- Milo redémarre tout seul et la fenêtre se recharge ;
 - vos données (`%APPDATA%\Jarvis`) ne sont jamais touchées.
 Réglages › Mises à jour : vérifier maintenant, désactiver la vérification automatique.
+
+> **Publier une version (garde-fou)** : après toute fusion dans `main`, incrémenter la version
+> (`jarvis_core/__init__.py`), commiter, régénérer le manifeste avec
+> `python tools/publish.py --ref <sha du commit> "Notes"`, puis commiter `manifest.json`.
+> Sans cela, les copies déjà installées concluent « à jour » et ne voient pas les nouveautés.
 
 Vos données sont dans `%APPDATA%\Jarvis` (base `jarvis.db`, réglages, clés, sauvegardes).
 

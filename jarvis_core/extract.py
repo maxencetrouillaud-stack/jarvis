@@ -308,7 +308,7 @@ def pdf_segments(data: bytes):
         import pypdf
     except ImportError:
         raise ExtractError("La lecture des PDF demande le module « pypdf ». Dans une invite de commandes : "
-                           "py -m pip install pypdf  — puis relancez Jarvis.") from None
+                           "py -m pip install pypdf  — puis relancez Milo.") from None
     try:
         reader = pypdf.PdfReader(io.BytesIO(data))
         if reader.is_encrypted:

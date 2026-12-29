@@ -19,7 +19,7 @@ interface Props {
   openArtifact: { id: number; n: number } | null; openUrl: (u: string) => void;
 }
 type PanelItem = { kind: "artifact" | "image"; id: number; title: string };
-const TOOLS: [string, string, string][] = [["", "Auto", "Jarvis choisit seul les outils"], ["image", "Image", "Générer ou modifier une image"],
+const TOOLS: [string, string, string][] = [["", "Auto", "Milo choisit seul les outils"], ["image", "Image", "Générer ou modifier une image"],
   ["artifact", "Artefact", "Créer une application, un outil, un schéma, une présentation…"], ["web", "Web", "Chercher et vérifier sur Internet"]];
 
 export function ChatView({ state, active, setPhase, phase, toast, refreshState, goModels, jump, goDoc, setState, go, ask, goResearch, openArtifact, openUrl }: Props) {
@@ -67,7 +67,7 @@ export function ChatView({ state, active, setPhase, phase, toast, refreshState, 
   useEffect(() => { if (openArtifact) api<Artifact>("GET", `/api/artifacts/${openArtifact.id}`).then((a) => openItem({ kind: "artifact", id: a.id, title: a.title })).catch((e) => toast(e.message, "error")); }, [openArtifact]);
   const S = state.settings as any;
   const hasModels = state.providers.some((p) => p.models.length);
-  const name = state.settings.assistant_name || "Jarvis";
+  const name = state.settings.assistant_name || "Milo";
 
   const loadConvs = () => api<Conversation[]>("GET", "/api/conversations").then(setConvs).catch((e) => toast(e.message, "error"));
   useEffect(() => { loadConvs(); }, []);

@@ -1,4 +1,4 @@
-"""Lance Jarvis sur un dossier temporaire avec les faux fournisseurs (pour le test de l'interface)."""
+"""Lance Milo sur un dossier temporaire avec les faux fournisseurs (pour le test de l'interface)."""
 import json
 import sys
 import tempfile
@@ -161,7 +161,7 @@ def main():
     app.demo_comfy = FakeComfy().url
     app.app_runner = lambda target: None   # aucun programme n'est réellement lancé pendant le test
     httpd = serve(app, 0)
-    print(httpd.server_address[1], app.demo_web, app.demo_comfy, flush=True)   # port de Jarvis, puis adresse des pages de test
+    print(httpd.server_address[1], app.demo_web, app.demo_comfy, flush=True)   # port de Milo, puis adresse des pages de test
     httpd.serve_forever()
 
 

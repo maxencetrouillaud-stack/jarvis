@@ -2,7 +2,7 @@
 import sys
 
 if sys.version_info < (3, 9):
-    sys.exit("Jarvis demande Python 3.9 ou plus récent.")
+    sys.exit("Milo demande Python 3.9 ou plus récent.")
 
 from jarvis_core.server import main
 

@@ -25,7 +25,7 @@ function Proposals({ toast, onChange }: { toast: (t: string, k?: string) => void
   return (
     <div className="card proposals">
       <h3>Mises à jour à valider ({items.length})</h3>
-      <p className="muted small">Pendant vos conversations, Jarvis a relevé des informations qui corrigent des souvenirs existants. Rien n'est remplacé sans votre accord (réglage modifiable dans Réglages › Cerveau central).</p>
+      <p className="muted small">Pendant vos conversations, Milo a relevé des informations qui corrigent des souvenirs existants. Rien n'est remplacé sans votre accord (réglage modifiable dans Réglages › Cerveau central).</p>
       {items.map((p) => (
         <div key={p.id} className="proposal">
           <div>{p.old_content && <p className="old"><span>Actuel</span>{p.old_content}</p>}
@@ -286,7 +286,7 @@ export function ModelsView({ state, setState, toast }: P) {
     <div className="panel">
       <header className="panel-head">
         <div><h2>Modèles</h2>
-          <p className="muted">Jarvis n'est lié à aucun fournisseur : changez de modèle à tout moment, la mémoire et les conversations restent les mêmes.</p></div>
+          <p className="muted">Milo n'est lié à aucun fournisseur : changez de modèle à tout moment, la mémoire et les conversations restent les mêmes.</p></div>
         <button className="btn" onClick={() => refresh()} disabled={!!busy}><Icon name="refresh" /> Actualiser</button>
       </header>
 
@@ -495,7 +495,7 @@ export function SettingsView({ state, setState, toast, active }: P) {
         <div className="row">
           <button className="btn" onClick={() => setDraft({ ...draft, personality: state.default_personality })}>Personnalité d'origine</button>
           <span className="grow" />
-          <button className="btn primary" disabled={!dirty} onClick={() => patch({ ...draft, assistant_name: draft.assistant_name.trim() || "Jarvis" }, "Réglages enregistrés.")}>Enregistrer</button>
+          <button className="btn primary" disabled={!dirty} onClick={() => patch({ ...draft, assistant_name: draft.assistant_name.trim() || "Milo" }, "Réglages enregistrés.")}>Enregistrer</button>
         </div>
       </div>
 
@@ -596,13 +596,13 @@ function VoiceSettings({ state, patch, toast }: { state: AppState; patch: (p: an
   return (
     <div className="card">
       <h3>Mode vocal</h3>
-      {!sup.stt && <div className="notice warn"><Icon name="warn" /><span>La reconnaissance vocale n'est pas disponible dans ce navigateur. Ouvrez Jarvis avec Edge ou Chrome.</span></div>}
+      {!sup.stt && <div className="notice warn"><Icon name="warn" /><span>La reconnaissance vocale n'est pas disponible dans ce navigateur. Ouvrez Milo avec Edge ou Chrome.</span></div>}
       <p className="muted small">La reconnaissance vocale est celle du navigateur : pendant l'écoute, l'audio du micro est envoyé au service de Microsoft (Edge) ou de Google (Chrome) pour être transcrit. Elle demande une connexion Internet.</p>
       <Toggle checked={s.voice_handsfree} label="Mains libres : écouter en permanence le mot-clé"
-        hint="Le micro reste ouvert tant que la fenêtre de Jarvis est ouverte. Dites le mot-clé puis votre demande. Désactivé, le micro ne s'ouvre que quand vous cliquez dessus." onChange={(v) => patch({ voice_handsfree: v })} />
+        hint="Le micro reste ouvert tant que la fenêtre de Milo est ouverte. Dites le mot-clé puis votre demande. Désactivé, le micro ne s'ouvre que quand vous cliquez dessus." onChange={(v) => patch({ voice_handsfree: v })} />
       <Toggle checked={s.voice_speak} label="Lire les réponses à voix haute" hint="Uniquement pour les demandes faites à la voix. Les réponses tapées au clavier restent silencieuses." onChange={(v) => patch({ voice_speak: v })} />
       <Toggle checked={s.voice_barge_in} label="Pouvoir couper la parole en parlant"
-        hint="Avec des haut-parleurs, le micro peut capter la voix de l'assistant. Jarvis ignore ce qui ressemble à sa propre phrase ; un casque évite le problème. « Stop » et le mot-clé coupent toujours." onChange={(v) => patch({ voice_barge_in: v })} />
+        hint="Avec des haut-parleurs, le micro peut capter la voix de l'assistant. Milo ignore ce qui ressemble à sa propre phrase ; un casque évite le problème. « Stop » et le mot-clé coupent toujours." onChange={(v) => patch({ voice_barge_in: v })} />
       <div className="form three">
         <label>Mot-clé d'activation
           <div className="row"><input className="input" value={wake} maxLength={30} onChange={(e) => setWake(e.target.value)} />
@@ -666,7 +666,7 @@ export function Setup({ state, setState, toast, onDone }: { state: AppState; set
 
   const identity = async () => {
     if (!user.trim()) { toast("Indiquez votre prénom.", "error"); return; }
-    setState(await api("POST", "/api/settings", { assistant_name: name.trim() || "Jarvis", user_name: user.trim() }));
+    setState(await api("POST", "/api/settings", { assistant_name: name.trim() || "Milo", user_name: user.trim() }));
     setStep(1);
   };
   const connect = async () => {
@@ -697,7 +697,7 @@ export function Setup({ state, setState, toast, onDone }: { state: AppState; set
           <div className="row"><span className="grow" /><button className="btn primary" onClick={identity}>Continuer</button></div>
         </>) : (<>
           <h2>Connecter un premier modèle</h2>
-          <p className="muted">{name || "Jarvis"} a besoin d'au moins un modèle pour répondre. Vous pourrez en ajouter d'autres dans l'onglet Modèles.</p>
+          <p className="muted">{name || "Milo"} a besoin d'au moins un modèle pour répondre. Vous pourrez en ajouter d'autres dans l'onglet Modèles.</p>
           <div className="seg">
             {state.providers.map((x) => (
               <button key={x.id} className={x.id === pid ? "on" : ""} onClick={() => { setPid(x.id); setKey(""); }}>

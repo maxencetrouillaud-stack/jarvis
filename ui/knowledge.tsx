@@ -520,7 +520,7 @@ function Todo(c: Ctx) {
     <div className="card">
       <div className="row"><h3>Propositions d'enrichissement ({props.length})</h3><span className="grow" />
         <button className="btn primary" onClick={suggest} disabled={busy}><Icon name="search" /> {busy ? "Recherche…" : "Chercher de quoi combler les manques"}</button></div>
-      <p className="muted small">Jarvis cherche sur Wikipédia des articles pour les questions restées sans source et les catégories vides. {(c.state.settings as any).kb_require_validation ? "Rien n'est importé sans votre accord." : "La validation est désactivée : les propositions sont importées directement."}</p>
+      <p className="muted small">Milo cherche sur Wikipédia des articles pour les questions restées sans source et les catégories vides. {(c.state.settings as any).kb_require_validation ? "Rien n'est importé sans votre accord." : "La validation est désactivée : les propositions sont importées directement."}</p>
       {props.map((p) => <div key={p.id} className="row hit-row"><div className="grow"><b>{p.title}</b> <a className="small" href={p.url} target="_blank" rel="noopener noreferrer">voir l'article</a>
         <div className="muted small">{p.reason}{p.snippet && ` — ${p.snippet}`}</div></div>
         <button className="btn" onClick={() => act(() => api("POST", `/api/kb/proposals/${p.id}`, { action: "reject" }))}>Refuser</button>

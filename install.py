@@ -57,7 +57,7 @@ def ping(port=8765):
 
 
 def get(url, timeout=60):
-    req = urllib.request.Request(url, headers={"User-Agent": "Jarvis-installeur", "Cache-Control": "no-cache"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Milo-installeur", "Cache-Control": "no-cache"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 
@@ -160,7 +160,7 @@ def uninstall():
     if ping():
         say("Milo est ouvert : fermez sa fenêtre, attendez quelques secondes, puis relancez la désinstallation.")
         return 1
-    say(f"Désinstallation de Jarvis ({root})")
+    say(f"Désinstallation de Milo ({root})")
     if sys.platform == "win32":
         desktop = Path(os.environ.get("USERPROFILE", "")) / "Desktop"
         start = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs"

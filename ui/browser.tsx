@@ -71,7 +71,7 @@ export function BrowserView({ toast, active, openUrl, askJarvis, goSettings }: {
     if (!tab || tab.engine !== "chromium" || busyFrame.current) return;
     busyFrame.current = true;
     try {
-      const r = await fetch(`/api/browser/tabs/${tab.id}/frame`, { headers: { "X-Jarvis-Token": TOKEN } });
+      const r = await fetch(`/api/browser/tabs/${tab.id}/frame`, { headers: { "X-Milo-Token": TOKEN } });
       if (r.ok) { const u = URL.createObjectURL(await r.blob()); setFrame((old) => { if (old) URL.revokeObjectURL(old); return u; }); }
     } catch { /* image suivante */ }
     busyFrame.current = false;
@@ -124,7 +124,7 @@ export function BrowserView({ toast, active, openUrl, askJarvis, goSettings }: {
     if (next === "agent") setAgentLog(await api("GET", "/api/agents/log?limit=60").catch(() => []));
   };
   const dl = async (url: string) => {
-    try { const r = await api<Resource>("POST", "/api/browser/download", { url }); toast(`Téléchargé dans le dossier de Jarvis : ${r.title}`); }
+    try { const r = await api<Resource>("POST", "/api/browser/download", { url }); toast(`Téléchargé dans le dossier de Milo : ${r.title}`); }
     catch (e: any) { toast(e.message, "error"); }
   };
 
@@ -143,7 +143,7 @@ export function BrowserView({ toast, active, openUrl, askJarvis, goSettings }: {
         {(st?.tabs || []).map((t) => (
           <div key={t.id} className={`btab ${t.id === cur ? "on" : ""} ${t.owner === "agent" ? "agent" : ""}`}>
             <button role="tab" aria-selected={t.id === cur} onClick={() => setCur(t.id)} title={t.url}>
-              {t.owner === "agent" && <span className="agent-dot" title="Onglet ouvert par l'agent de Jarvis">IA</span>}
+              {t.owner === "agent" && <span className="agent-dot" title="Onglet ouvert par l'agent de Milo">IA</span>}
               {t.engine === "chromium" && <Icon name="globe" size={12} />}
               <span>{t.title || "Nouvel onglet"}</span>
             </button>
@@ -152,7 +152,7 @@ export function BrowserView({ toast, active, openUrl, askJarvis, goSettings }: {
         ))}
         <button className="icon-btn" title="Nouvel onglet" aria-label="Nouvel onglet" onClick={() => newTab()}><Icon name="plus" size={16} /></button>
         <span className="grow" />
-        <label className="follow" title="Afficher automatiquement les pages ouvertes par l'agent de Jarvis">
+        <label className="follow" title="Afficher automatiquement les pages ouvertes par l'agent de Milo">
           <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> Suivre l'agent</label>
       </div>
       <div className="btool">
@@ -170,7 +170,7 @@ export function BrowserView({ toast, active, openUrl, askJarvis, goSettings }: {
           <button className={tab?.engine === "chromium" ? "on" : ""} disabled={!tab || !chromium?.available} title={chromium?.available ? `Vrai navigateur (${chromium.channel || "Chromium"})` : chromium?.reason}
             onClick={() => call("/engine", { engine: "chromium" })}>Chromium</button>
         </div>
-        <button className="icon-btn" aria-label="Demander à Jarvis sur cette page" title="Demander à Jarvis à propos de cette page" disabled={!tab || tab.kind === "accueil"}
+        <button className="icon-btn" aria-label="Demander à Milo sur cette page" title="Demander à Milo à propos de cette page" disabled={!tab || tab.kind === "accueil"}
           onClick={() => { const q = window.prompt("Que voulez-vous savoir sur cette page ?", "Résume cette page et donne les points essentiels."); if (q && tab) askJarvis(q, tab.id); }}><Icon name="sparkle" /></button>
         <button className="icon-btn" aria-label="Ouvrir dans le navigateur du PC" title="Ouvrir dans votre navigateur habituel" disabled={!tab || !/^https?:/.test(tab.url)} onClick={() => tab && window.open(tab.url, "_blank", "noopener")}><Icon name="external" /></button>
         <button className="icon-btn" aria-label="Plein écran" onClick={() => box.current?.requestFullscreen?.()}><Icon name="expand" /></button>
@@ -199,7 +199,7 @@ export function BrowserView({ toast, active, openUrl, askJarvis, goSettings }: {
                   else if ((e.ctrlKey || e.metaKey) && e.key.length === 1) { e.preventDefault(); input("key", { key: `Control+${e.key}` }); }
                 }}
                 onChange={(e) => { const v = e.target.value; e.target.value = ""; if (v) input("type", { text: v }); }} />
-              <p className="live-hint muted small">Cliquez dans la page puis tapez au clavier : vos actions sont transmises au vrai navigateur. Jarvis ne saisit jamais de mot de passe à votre place.</p>
+              <p className="live-hint muted small">Cliquez dans la page puis tapez au clavier : vos actions sont transmises au vrai navigateur. Milo ne saisit jamais de mot de passe à votre place.</p>
             </div>
           )}
           {tab && tab.engine !== "chromium" && tab.kind === "page" && tab.doc && (
@@ -226,7 +226,7 @@ export function BrowserView({ toast, active, openUrl, askJarvis, goSettings }: {
               <Icon name="download" size={30} />
               <h3>{tab.doc.file.name}</h3>
               <p className="muted">{tab.doc.file.mime} · {fmtBytes(tab.doc.file.bytes)}</p>
-              {tab.doc.file.blocked ? <div className="notice warn slim"><Icon name="warn" size={15} /><span>Ce type de fichier peut exécuter du code : Jarvis ne le télécharge pas.</span></div>
+              {tab.doc.file.blocked ? <div className="notice warn slim"><Icon name="warn" size={15} /><span>Ce type de fichier peut exécuter du code : Milo ne le télécharge pas.</span></div>
                 : <button className="btn primary" onClick={() => dl(tab.url)}><Icon name="download" size={14} /> Télécharger</button>}
               {tab.doc.html && <article className="reader" dangerouslySetInnerHTML={{ __html: tab.doc.html }} />}
             </div>
@@ -254,8 +254,8 @@ function Home({ st, go, goSettings }: { st: BState | null; go: (u: string) => vo
   return (
     <div className="bhome">
       <Icon name="globe" size={40} />
-      <h2>Navigateur de Jarvis</h2>
-      <p className="muted">Tapez une adresse ou une recherche. Les pages ouvertes par l'agent de Jarvis apparaissent en onglets marqués « IA ».</p>
+      <h2>Navigateur de Milo</h2>
+      <p className="muted">Tapez une adresse ou une recherche. Les pages ouvertes par l'agent de Milo apparaissent en onglets marqués « IA ».</p>
       {!st?.web_search && <div className="notice info slim"><Icon name="search" size={15} /><span>Recherche web générale : ajoutez une clé Brave Search (offre gratuite) dans Connaissances › Chercheur. Sans clé, les recherches en mode lecture se limitent à Wikipédia et aux sources scientifiques.</span></div>}
       {ch && !ch.available && <div className="notice info slim"><Icon name="bolt" size={15} />
         <span>Moteur Chromium indisponible : {ch.reason}. Le mode lecture fonctionne sans installation.</span>

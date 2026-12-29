@@ -9,7 +9,7 @@ export interface Selection { selector: string; tag: string; text: string; html: 
 /** Artefact affiché dans un cadre isolé (aperçu réel), avec code, versions, sélection d'élément, export. */
 export function ArtifactViewer({ id, toast, onAsk, onClose, projects, compact }: {
   id: number; toast: Toast; onClose?: () => void; projects?: Project[]; compact?: boolean;
-  /** demande de modification envoyée à Jarvis (conversation) ; sinon une mission est lancée depuis le visualiseur */
+  /** demande de modification envoyée à Milo (conversation) ; sinon une mission est lancée depuis le visualiseur */
   onAsk?: (instruction: string, selection: Selection | null) => void;
 }) {
   const [a, setA] = useState<Artifact | null>(null);
@@ -35,7 +35,7 @@ export function ArtifactViewer({ id, toast, onAsk, onClose, projects, compact }:
   };
   useEffect(() => { setVersion(null); setSel(null); setCheck(null); setMission(null); load(null); }, [id]);
 
-  // l'aperçu se met à jour dès qu'une nouvelle version existe (modification par Jarvis ou par vous)
+  // l'aperçu se met à jour dès qu'une nouvelle version existe (modification par Milo ou par vous)
   useEvents((e) => {
     if (e.topic === "artifact" && e.artifact_id === id && version === null) load(null);
     if (e.topic === "mission" && mission && e.mission_id === mission.id) {
@@ -68,7 +68,7 @@ export function ArtifactViewer({ id, toast, onAsk, onClose, projects, compact }:
     try {
       const m = await api<Mission>("POST", `/api/artifacts/${id}/edit`, { instruction: t, selection });
       setMission(m); setAsk(""); setSel(null);
-      toast("Modification confiée au développeur de Jarvis.");
+      toast("Modification confiée au développeur de Milo.");
     } catch (e: any) { toast(e.message, "error"); }
   };
 
@@ -236,7 +236,7 @@ export function ArtifactsView({ toast, active, openId, askJarvis }: {
           <textarea className="input" rows={3} value={prompt} placeholder="Décrivez une application, un outil, une simulation, un schéma, une présentation…"
             onChange={(e) => setPrompt(e.target.value)} aria-label="Demande d'artefact" />
           <button className="btn primary wide" disabled={prompt.trim().length < 4} onClick={() => { askJarvis(prompt.trim(), "artifact"); setPrompt(""); }}>
-            <Icon name="sparkle" size={14} /> Créer avec Jarvis</button>
+            <Icon name="sparkle" size={14} /> Créer avec Milo</button>
           <div className="row small">
             <select className="select compact" value={newKind} onChange={(e) => setNewKind(e.target.value)} aria-label="Type">
               {["html", "react", "svg", "mermaid", "markdown", "slides"].map((k) => <option key={k} value={k}>{k}</option>)}
@@ -249,7 +249,7 @@ export function ArtifactsView({ toast, active, openId, askJarvis }: {
           <ProjectSelect projects={projects} value={pf} onChange={setPf} empty="Tous" />
         </div>
         <div className="alist">
-          {list.length === 0 && <p className="muted pad">Aucun artefact. Demandez-en un à Jarvis, ici ou dans la conversation.</p>}
+          {list.length === 0 && <p className="muted pad">Aucun artefact. Demandez-en un à Milo, ici ou dans la conversation.</p>}
           {list.map((a) => (
             <div key={a.id} className={`aitem ${current === a.id ? "on" : ""}`}>
               <button onClick={() => setCurrent(a.id)}>
@@ -263,7 +263,7 @@ export function ArtifactsView({ toast, active, openId, askJarvis }: {
       </aside>
       <section className="studio-main">
         {current ? <ArtifactViewer id={current} toast={toast} projects={projects} />
-          : <div className="empty big"><Icon name="artifact" size={34} /><p>Sélectionnez un artefact, ou demandez-en un à Jarvis.</p>
+          : <div className="empty big"><Icon name="artifact" size={34} /><p>Sélectionnez un artefact, ou demandez-en un à Milo.</p>
             <p className="muted small">Les artefacts s'exécutent dans un cadre isolé : sans accès à vos données ni à Internet, à part trois bibliothèques publiques (cdnjs, jsDelivr, unpkg).</p></div>}
       </section>
     </div>

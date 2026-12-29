@@ -166,7 +166,7 @@ def shrink(data, max_side=511):
         size = png_size(data)
         if size and max(size) <= max_side:
             return data, "image/png"
-        raise ImageError("Pour modifier une image avec Cloudflare, Jarvis doit la réduire à moins de 512 pixels : "
+        raise ImageError("Pour modifier une image avec Cloudflare, Milo doit la réduire à moins de 512 pixels : "
                          "installez le module d'images (Paramètres › Génération d'images › Installer Pillow).")
     im = Image.open(io.BytesIO(data))
     im.load()
@@ -216,7 +216,7 @@ class CloudflareImages:
 
     def _post(self, url, data, ctype):
         req = urllib.request.Request(url, data=data, method="POST", headers={
-            "Authorization": f"Bearer {self.key}", "Content-Type": ctype, "User-Agent": "Jarvis"})
+            "Authorization": f"Bearer {self.key}", "Content-Type": ctype, "User-Agent": "Milo"})
         try:
             with _opener(url).open(req, timeout=180) as r:
                 return r.read(), r.headers.get("Content-Type", "")
@@ -299,7 +299,7 @@ def _explain_cf(code, msg):
 
 class ComfyImages:
     """ComfyUI installé sur le PC (carte graphique NVIDIA) : gratuit, illimité, sans compte, rien ne sort du PC.
-    Jarvis envoie un flux de travail standard (modèle « checkpoint » → texte → échantillonneur → image) à l'API locale
+    Milo envoie un flux de travail standard (modèle « checkpoint » → texte → échantillonneur → image) à l'API locale
     de ComfyUI (/prompt, /history, /view) ; pour une modification, l'image est envoyée (/upload/image) et retravaillée
     (« image vers image » : le modèle redessine l'image en suivant la consigne, moins précisément qu'un modèle d'édition)."""
     id, label = "comfyui", "ComfyUI sur ce PC (gratuit, carte graphique)"
@@ -313,7 +313,7 @@ class ComfyImages:
         self.base, self.checkpoint = base_url.rstrip("/"), checkpoint
 
     def _get(self, path, timeout=20):
-        req = urllib.request.Request(self.base + path, headers={"User-Agent": "Jarvis"})
+        req = urllib.request.Request(self.base + path, headers={"User-Agent": "Milo"})
         try:
             with _opener(self.base).open(req, timeout=timeout) as r:
                 return r.read(), r.headers.get("Content-Type", "")
@@ -325,7 +325,7 @@ class ComfyImages:
 
     def _post(self, path, data, ctype):
         req = urllib.request.Request(self.base + path, data=data, method="POST",
-                                     headers={"Content-Type": ctype, "User-Agent": "Jarvis"})
+                                     headers={"Content-Type": ctype, "User-Agent": "Milo"})
         try:
             with _opener(self.base).open(req, timeout=60) as r:
                 return json.loads(r.read().decode("utf-8") or "{}")
@@ -541,7 +541,7 @@ class ImageService:
                     pass
             self.install["state"] = "terminée" if ok and pillow_installed() else "échec"
             if ok and not pillow_installed():
-                self.install["log"].append("Pillow est installé mais pas encore visible : redémarrez Jarvis.")
+                self.install["log"].append("Pillow est installé mais pas encore visible : redémarrez Milo.")
             self.ws.bus.publish("images", action="installation", state=self.install["state"])
         threading.Thread(target=run, daemon=True).start()
         return self.install
@@ -569,7 +569,7 @@ class ImageService:
 
     def to_english(self, prompt, style, edit):
         s = STYLES.get(style, STYLES["libre"])[1]
-        text = re.sub(r"^\s*(jarvis[\s,:]+)?", "", prompt.strip(), flags=re.I)
+        text = re.sub(r"^\s*((?:milo|jarvis)[\s,:]+)?", "", prompt.strip(), flags=re.I)
         src = text + (f" — style : {s}" if s else "")
         if self.translate:
             try:
@@ -582,7 +582,7 @@ class ImageService:
 
     @staticmethod
     def compose(prompt, style="libre", has_refs=False, edit=False):
-        prompt = re.sub(r"^\s*(jarvis[\s,:]+)?", "", prompt.strip(), flags=re.I)
+        prompt = re.sub(r"^\s*((?:milo|jarvis)[\s,:]+)?", "", prompt.strip(), flags=re.I)
         s = STYLES.get(style, STYLES["libre"])[1]
         out = prompt
         if edit:
@@ -659,7 +659,7 @@ class ImageService:
 
 
 def _title(prompt):
-    t = re.sub(r"^\s*(jarvis[\s,:]+)?(peux-tu |pourrais-tu )?(g[ée]n[èe]re|cr[ée]e|dessine|fais|produis|r[ée]alise|"
+    t = re.sub(r"^\s*((?:milo|jarvis)[\s,:]+)?(peux-tu |pourrais-tu )?(g[ée]n[èe]re|cr[ée]e|dessine|fais|produis|r[ée]alise|"
                r"modifie|transforme)(-moi| moi)?\s+", "", prompt.strip(), flags=re.I)
     t = re.sub(r"\s+", " ", t).strip(" .!?")
     return (t[:1].upper() + t[1:])[:80] or "Image"

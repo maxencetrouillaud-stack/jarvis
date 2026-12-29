@@ -431,7 +431,7 @@ class Server(Base):
     def call(self, method, path, body=None, token=True, headers=None):
         h = {"Content-Type": "application/json"}
         if token:
-            h["X-Jarvis-Token"] = self.app.token
+            h["X-Milo-Token"] = self.app.token
         h.update(headers or {})
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method, headers=h,
                                      data=json.dumps(body).encode() if body is not None else None)
@@ -444,7 +444,7 @@ class Server(Base):
 
     def test_security_guards(self):
         self.assertEqual(self.call("GET", "/api/state", token=False)[0], 401)
-        self.assertEqual(self.call("GET", "/api/state", headers={"X-Jarvis-Token": "faux"})[0], 401)
+        self.assertEqual(self.call("GET", "/api/state", headers={"X-Milo-Token": "faux"})[0], 401)
         self.assertEqual(self.call("GET", "/api/state", headers={"Host": "evil.example"})[0], 403)
         self.assertEqual(self.call("GET", "/api/state", headers={"Origin": "https://evil.example"})[0], 403)
         self.assertEqual(self.call("GET", "/../jarvis_core/server.py", token=False)[0], 404)

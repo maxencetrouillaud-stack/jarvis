@@ -44,13 +44,13 @@ export function WorkspaceSettings({ state, patch, toast, active }: { state: AppS
   return (
     <div className="card">
       <h3>Espace de travail : outils, missions, navigateur, images</h3>
-      <p className="muted small">Jarvis choisit seul les outils (navigateur, génération d'images, artefacts) quand votre demande l'exige, et confie chaque étape à un agent spécialisé. Le suivi est visible sous la réponse et dans Projets.</p>
+      <p className="muted small">Milo choisit seul les outils (navigateur, génération d'images, artefacts) quand votre demande l'exige, et confie chaque étape à un agent spécialisé. Le suivi est visible sous la réponse et dans Projets.</p>
       <Toggle checked={s.mission_auto_tools} label="Choix automatique des outils dans la conversation"
         hint="Désactivé : les outils ne servent que si vous les choisissez sous la zone de saisie (Image, Artefact, Web)." onChange={(v) => patch({ mission_auto_tools: v })} />
       <Toggle checked={s.mission_web_auto} label="Recherche web automatique"
         hint="Une demande qui exige des informations récentes ou un site précis lance une recherche web vérifiée (citations contrôlées dans les pages)." onChange={(v) => patch({ mission_web_auto: v })} />
       <Toggle checked={s.mission_confirm_plan} label="Valider chaque plan de mission avant exécution"
-        hint="Jarvis présente le plan (outils et agents) et attend votre accord avant d'agir. Les actions sensibles (téléchargement…) demandent toujours votre accord." onChange={(v) => patch({ mission_confirm_plan: v })} />
+        hint="Milo présente le plan (outils et agents) et attend votre accord avant d'agir. Les actions sensibles (téléchargement…) demandent toujours votre accord." onChange={(v) => patch({ mission_confirm_plan: v })} />
       <Toggle checked={s.mission_runtime_check} label="Exécuter les artefacts dans un navigateur isolé pour les contrôler"
         hint="Le vérificateur charge l'artefact dans Chromium sans fenêtre et relève les erreurs JavaScript (nécessite le moteur Chromium)." onChange={(v) => patch({ mission_runtime_check: v })} />
       <div className="form three">
@@ -105,7 +105,7 @@ export function WorkspaceSettings({ state, patch, toast, active }: { state: AppS
         <ol className="steps small">
           <li>Installez <b>ComfyUI Desktop</b> pour Windows depuis <b>comfy.org</b> (gratuit), choisissez « NVIDIA » à l'installation.</li>
           <li>Dans ComfyUI, téléchargez un modèle (checkpoint). Avec une RTX 4050 (6 Go), prenez un modèle <b>SDXL « Lightning » ou « Turbo »</b> (une image en quelques dizaines de secondes) ou <b>SD 1.5</b> (plus rapide, moins détaillé).</li>
-          <li>Laissez ComfyUI ouvert pendant que Jarvis génère. L'application écoute sur <code>http://127.0.0.1:8000</code> (la version portable sur <code>:8188</code>).</li>
+          <li>Laissez ComfyUI ouvert pendant que Milo génère. L'application écoute sur <code>http://127.0.0.1:8000</code> (la version portable sur <code>:8188</code>).</li>
         </ol>
         <div className="form three">
           <label>Adresse de ComfyUI
@@ -131,7 +131,7 @@ export function WorkspaceSettings({ state, patch, toast, active }: { state: AppS
           <div className="field-end"><button className="btn primary" disabled={cf.account.length !== 32 || (!cf.token && !img?.cf_token)} onClick={saveCf}>Enregistrer les accès Cloudflare</button></div>
         </div>
         <div className={`notice ${img?.pillow ? "info" : "warn"} slim`}><Icon name="edit" size={15} />
-          <span>{img?.pillow ? "Modification d'images prête (module Pillow présent)." : "Pour modifier une image existante, Cloudflare exige une image de moins de 512 pixels : Jarvis a besoin du module Pillow pour la réduire. La création d'images fonctionne sans."}</span>
+          <span>{img?.pillow ? "Modification d'images prête (module Pillow présent)." : "Pour modifier une image existante, Cloudflare exige une image de moins de 512 pixels : Milo a besoin du module Pillow pour la réduire. La création d'images fonctionne sans."}</span>
           {!img?.pillow && <button className="btn" onClick={installPillow} disabled={img?.install?.state === "en cours"}><Icon name="download" size={14} /> Installer Pillow</button>}</div>
         {img?.install && img.install.state !== "idle" && <pre className="install-log">{`Installation : ${img.install.state}\n` + img.install.log.join("\n")}</pre>}
       </>}

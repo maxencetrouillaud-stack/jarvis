@@ -1,4 +1,4 @@
-# Installation de Jarvis en une commande (PowerShell) :
+# Installation de Milo en une commande (PowerShell) :
 #   irm https://raw.githubusercontent.com/maxencetrouillaud-stack/jarvis/main/install.ps1 | iex
 $ErrorActionPreference = "Stop"
 $py = Get-Command py -ErrorAction SilentlyContinue
@@ -14,7 +14,7 @@ if (-not $py) {
   return
 }
 $tmp = Join-Path $env:TEMP "jarvis-install.py"
-Write-Host "Telechargement de l'installateur de Jarvis..."
+Write-Host "Telechargement de l'installateur de Milo..."
 $t = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/maxencetrouillaud-stack/jarvis/main/install.py?t=$t" -OutFile $tmp
 $env:JARVIS_NO_PAUSE = "1"
