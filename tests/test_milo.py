@@ -168,6 +168,80 @@ class MiloTest(unittest.TestCase):
             serve_remote(self.milo, "0.0.0.0", 0)
 
 
+class MiloProjectsViewTest(MiloTest):
+    """Vue globale : liste, détail regroupé, fichiers protégés, projets sur disque."""
+
+    def test_list_and_detail_group_everything(self):
+        project = self.milo.create("Crée une application de suivi")
+        self.milo.run(project["id"])
+        ws = self.milo.dir / project["id"]
+        (ws / "visuel.png").write_bytes(b"\x89PNG\r\n\x1a\nfaux")
+        (ws / "artefact.html").write_text("<h1>Bonjour</h1>", encoding="utf-8")
+        listed = self.milo.list_projects()
+        self.assertEqual([p["id"] for p in listed], [project["id"]])
+        self.assertEqual(listed[0]["progress"]["percent"], 100)
+        self.assertGreater(listed[0]["spent_usd"], 0)
+        detail = self.milo.project_detail(project["id"])
+        self.assertIn("Crée une application de suivi", detail["resume"])
+        self.assertTrue(all(t["result"] for t in detail["tasks"]))
+        kinds = {f["path"]: f["kind"] for f in detail["files"]}
+        self.assertEqual(kinds["resume.md"], "texte")
+        self.assertEqual(kinds["visuel.png"], "image")
+        self.assertEqual(kinds["artefact.html"], "texte")
+        img = self.milo.project_file(project["id"], "visuel.png")
+        self.assertTrue(img["data_url"].startswith("data:image/png;base64,"))
+        txt = self.milo.project_file(project["id"], "artefact.html")
+        self.assertIn("Bonjour", txt["content"])
+
+    def test_file_paths_cannot_escape_project(self):
+        project = self.milo.create("Crée une application de suivi")
+        secret = self.milo.dir / "secret.txt"
+        secret.write_text("ne doit pas fuiter", encoding="utf-8")
+        for bad in ("../secret.txt", "..\\secret.txt", "/etc/passwd", "", "resume.md/../../secret.txt"):
+            with self.assertRaises(ValueError, msg=bad):
+                self.milo.project_file(project["id"], bad)
+        with self.assertRaises(ValueError):
+            self.milo.project_file("../ailleurs", "resume.md")
+        self.assertIsNone(self.milo.project_detail("../../etc"))
+        self.assertIsNone(self.milo.get("../secret"))
+
+    def test_empty_and_disk_only_projects(self):
+        self.assertEqual(self.milo.list_projects(), [])
+        project = self.milo.create("Idée toute simple")  # planifié, rien d'exécuté
+        detail = self.milo.project_detail(project["id"])
+        self.assertEqual(detail["progress"]["done"], 0)
+        self.assertTrue(detail["resume"])
+        # Ancien projet présent seulement sur le disque : visible sans migration.
+        ws = self.milo.dir / "ancien-projet"
+        ws.mkdir()
+        (ws / "resume.md").write_text("# Mon ancien projet\n\nÉtat : terminé\n", encoding="utf-8")
+        (ws / "t1-code.md").write_text("# Code\n\nRésultat gardé.\n", encoding="utf-8")
+        listed = {p["id"]: p for p in self.milo.list_projects()}
+        self.assertEqual(listed["ancien-projet"]["idea"], "Mon ancien projet")
+        detail = self.milo.project_detail("ancien-projet")
+        self.assertEqual(detail["tasks"], [])
+        self.assertIn("Mon ancien projet", detail["resume"])
+        self.assertEqual({f["path"] for f in detail["files"]}, {"resume.md", "t1-code.md"})
+
+    def test_api_routes_read_only(self):
+        from jarvis_core import milo_api
+
+        class App:
+            pass
+        app = App()
+        app.milo = self.milo
+        project = self.milo.create("Crée une application de suivi")
+        self.milo.run(project["id"])
+        listed = milo_api.handle(app, "GET", "/api/milo/projects", {}, lambda: {})
+        self.assertEqual(listed[0]["progress"]["percent"], 100)
+        detail = milo_api.handle(app, "GET", f"/api/milo/projects/{project['id']}", {}, lambda: {})
+        self.assertTrue(detail["files"] and detail["resume"])
+        f = milo_api.handle(app, "GET", f"/api/milo/projects/{project['id']}/files/resume.md", {}, lambda: {})
+        self.assertIn("Crée une application", f["content"])
+        with self.assertRaises(milo_api.Bad):
+            milo_api.handle(app, "GET", f"/api/milo/projects/{project['id']}/files/..%2Fjournal.jsonl", {}, lambda: {})
+
+
 if __name__ == "__main__":
     unittest.main()
 

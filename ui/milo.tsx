@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { api, fmtDate } from "./api";
-import { Icon } from "./common";
+import { api, fmtBytes, fmtDate } from "./api";
+import { Icon, Markdown } from "./common";
 
 type Toast = (t: string, k?: string) => void;
 
@@ -12,24 +12,59 @@ const TYPE_LABELS: Record<string, string> = {
 const PROVIDER_LABELS: Record<string, string> = {
   anthropic: "Claude", openai: "GPT", gemini: "Gemini", qwen: "Qwen", ollama: "Local (Ollama)",
 };
+const money = (n: any) => `${Number(n || 0).toFixed(4)} $`;
+
+/** Barre d'avancement d'un projet (tâches terminées / total). */
+function Progress({ p }: { p: any }) {
+  const pct = p?.percent ?? 0;
+  return (
+    <span className="milo-progress" title={`${p?.done ?? 0}/${p?.total ?? 0} tâches terminées`}>
+      <span className="milo-progress-bar" style={{ width: `${pct}%` }} />
+      <span className="milo-progress-label">{pct} %</span>
+    </span>
+  );
+}
+
+/** Image regroupée dans l'espace du projet, chargée en aperçu depuis Milo. */
+function ProjectImage({ pid, file }: { pid: string; file: any }) {
+  const [src, setSrc] = useState("");
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    let live = true;
+    api<any>("GET", `/api/milo/projects/${pid}/files/${encodeURIComponent(file.path)}`)
+      .then((f) => { if (live) { setSrc(f.data_url || ""); setNote(f.note || ""); } })
+      .catch(() => { if (live) setNote("Aperçu impossible."); });
+    return () => { live = false; };
+  }, [pid, file.path]);
+  return (
+    <figure className="milo-img">
+      {src ? <img src={src} alt={file.name} /> : <div className="milo-img-wait">{note || "Chargement…"}</div>}
+      <figcaption className="muted small">{file.path} · {fmtBytes(file.bytes)}</figcaption>
+    </figure>
+  );
+}
 
 /** Projet Milo : Milo découpe l'idée en local (sans token), répartit les tâches
- *  entre les IA, choisit le niveau de modèle selon la difficulté et tient le budget. */
+ *  entre les IA, choisit le niveau de modèle selon la difficulté et tient le budget.
+ *  Vue globale : tous les projets et tout ce que les IA produisent (réponses,
+ *  images, fichiers, résumé) sont regroupés ici, au même endroit. */
 export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
   const [idea, setIdea] = useState("");
   const [plan, setPlan] = useState<any>(null);
   const [projects, setProjects] = useState<any[]>([]);
   const [cur, setCur] = useState<any>(null);
+  const [preview, setPreview] = useState<any>(null);
   const [busy, setBusy] = useState(false);
 
   const loadList = () => api<any[]>("GET", "/api/milo/projects").then(setProjects).catch(() => {});
   const loadCur = (id: string) => api<any>("GET", `/api/milo/projects/${id}`).then(setCur).catch(() => {});
   useEffect(() => { if (active) loadList(); }, [active]);
+  const anyRunning = projects.some((p) => ["en cours", "planifié"].includes(p.status));
   useEffect(() => {
-    if (!cur || !["en cours", "planifié"].includes(cur.status)) return;
-    const t = setInterval(() => { loadCur(cur.id); loadList(); }, 3000);
+    if (!anyRunning && !["en cours", "planifié"].includes(cur?.status)) return;
+    const t = setInterval(() => { loadList(); if (cur) loadCur(cur.id); }, 3000);
     return () => clearInterval(t);
-  }, [cur?.id, cur?.status]);
+  }, [anyRunning, cur?.id, cur?.status]);
 
   const makePlan = async () => {
     setBusy(true);
@@ -41,16 +76,21 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
     setBusy(true);
     try {
       const p = await api<any>("POST", "/api/milo/projects", { idea, approve_expensive: approve });
-      setPlan(null); setCur(p); loadList();
+      setPlan(null); setCur(p); setPreview(null); loadList();
       toast("Projet lancé : Milo répartit le travail entre les IA.");
     } catch (e: any) { toast(e.message, "error"); }
     setBusy(false);
   };
   const resume = async (approve?: boolean) => {
     try {
-      await api("POST", `/api/milo/projects/${cur.id}/run`, { approve_expensive: approve });
-      loadCur(cur.id);
+      setCur(await api("POST", `/api/milo/projects/${cur.id}/run`, { approve_expensive: approve }));
+      loadList();
     } catch (e: any) { toast(e.message, "error"); }
+  };
+  const openProject = (id: string) => { setPreview(null); loadCur(id); };
+  const openFile = async (f: any) => {
+    try { setPreview(await api("GET", `/api/milo/projects/${cur.id}/files/${encodeURIComponent(f.path)}`)); }
+    catch (e: any) { toast(e.message, "error"); }
   };
 
   const giveFeedback = async (t: any, rating: string) => {
@@ -58,15 +98,16 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
       toast(rating === "bien" ? "Noté, merci : Milo s'en souviendra." : "Noté : Milo évitera ce modèle pour ce type de tâche si ça se répète."); }
     catch (e: any) { toast(e.message, "error"); }
   };
-  const taskRow = (t: any) => (
+  const taskRow = (t: any, inProject: boolean) => (
     <div key={t.id} className="bitem">
       <b>{t.title}</b>
       <i>{TYPE_LABELS[t.type] || t.type} · {t.difficulty} · niveau {t.tier} ·{" "}
         {t.provider ? `${PROVIDER_LABELS[t.provider] || t.provider} (${t.model})` : "aucune IA disponible"} ·{" "}
-        estimé {Number(t.estimate_usd || 0).toFixed(4)} $</i>
+        estimé {money(t.estimate_usd)}{inProject && t.cost_usd ? ` · coût ${money(t.cost_usd)}` : ""}</i>
       {t.status && <small className="muted">État : {t.status}{t.error ? ` — ${t.error}` : ""}</small>}
-      {t.result && <details><summary>Résultat</summary><pre className="wrap">{t.result}</pre></details>}
-      {cur && t.result && <span className="row small">
+      {t.result && <details open={inProject}><summary>Résultat de {PROVIDER_LABELS[t.provider] || t.provider || "l'IA"}</summary>
+        <Markdown text={t.result} /></details>}
+      {inProject && cur && t.result && <span className="row small">
         <span className="muted">C'était bien ?</span>
         <button className="link" onClick={() => giveFeedback(t, "bien")}>Bien{t.feedback === "bien" ? " ✓" : ""}</button>
         <button className="link" onClick={() => giveFeedback(t, "pas bien")}>Pas bien{t.feedback === "pas bien" ? " ✓" : ""}</button>
@@ -74,13 +115,17 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
     </div>
   );
 
+  const images = (cur?.files || []).filter((f: any) => f.kind === "image");
+  const otherFiles = (cur?.files || []).filter((f: any) => f.kind !== "image");
+
   return (
     <div className="panel">
       <header className="panel-head"><div>
         <h2>Projet Milo</h2>
         <p className="muted">Donnez une idée : Milo la découpe sur ce PC, sans consommer de token,
           répartit les tâches entre les IA (code → Qwen, graphismes → GPT, images → Gemini,
-          architecture et revue → Claude) et choisit le modèle le moins coûteux capable de réussir.</p>
+          architecture et revue → Claude) et choisit le modèle le moins coûteux capable de réussir.
+          Tout ce que les IA produisent est regroupé ici, dans la vue globale des projets.</p>
       </div></header>
       <div className="card">
         <label>Idée de projet
@@ -95,16 +140,60 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
         </div>
         {plan && <>
           <p className="muted small">Plan calculé par : {plan.planner}. Estimation totale :{" "}
-            <b>{Number(plan.estimate_usd).toFixed(4)} $</b> (plafond projet : {plan.budget_usd} $).</p>
+            <b>{money(plan.estimate_usd)}</b> (plafond projet : {plan.budget_usd} $).</p>
           {plan.learning_notes?.length > 0 && <p className="muted small">Appris de l'historique : {plan.learning_notes.join(" ")}</p>}
-          <div className="plist">{plan.tasks.map(taskRow)}</div>
+          <div className="plist">{plan.tasks.map((t: any) => taskRow(t, false))}</div>
         </>}
       </div>
+
+      <div className="card">
+        <h3>Vue globale des projets</h3>
+        <p className="muted small">Tous vos projets Milo, du plus récent au plus ancien. Cliquez sur un projet
+          pour voir son plan, les réponses des IA, ses images, ses fichiers et son résumé, tout au même endroit.</p>
+        {projects.length === 0 && <p className="muted small">Aucun projet Milo pour le moment.</p>}
+        <div className="plist">{projects.map((p) => (
+          <button key={p.id} className="bitem" onClick={() => openProject(p.id)}>
+            <b>{p.idea}</b>
+            <i>{p.status} · créé le {fmtDate(p.created)} · mis à jour le {fmtDate(p.updated)} ·{" "}
+              {p.progress ? `${p.progress.done}/${p.progress.total} tâches` : ""} ·{" "}
+              coût {money(p.spent_usd)} / estimé {money(p.estimate_usd)}</i>
+            <Progress p={p.progress} />
+          </button>))}</div>
+      </div>
+
       {cur && <div className="card">
         <h3>{cur.idea}</h3>
-        <p className="muted small">État : {cur.status} · estimé {Number(cur.estimate_usd).toFixed(4)} $ ·
-          dépensé {Number(cur.spent_usd || 0).toFixed(4)} $ · créé le {fmtDate(cur.created)}</p>
-        <div className="plist">{cur.tasks.map(taskRow)}</div>
+        <p className="muted small">État : {cur.status} · estimé {money(cur.estimate_usd)} ·
+          dépensé {money(cur.spent_usd)} · créé le {fmtDate(cur.created)} · mis à jour le {fmtDate(cur.updated)}</p>
+        <Progress p={cur.progress} />
+        {cur.resume && <div className="milo-resume">
+          <h4>Résumé du projet</h4>
+          <Markdown text={cur.resume} />
+        </div>}
+        {cur.tasks?.length > 0 && <>
+          <h4>Plan et résultats des IA</h4>
+          <div className="plist">{cur.tasks.map((t: any) => taskRow(t, true))}</div>
+        </>}
+        {images.length > 0 && <>
+          <h4>Images du projet</h4>
+          <div className="milo-imgs">{images.map((f: any) => <ProjectImage key={f.path} pid={cur.id} file={f} />)}</div>
+        </>}
+        {otherFiles.length > 0 && <>
+          <h4>Fichiers et artefacts regroupés dans Milo</h4>
+          <div className="plist">{otherFiles.map((f: any) => (
+            <div key={f.path} className="bitem">
+              <b>{f.path}</b>
+              <i>{f.kind} · {fmtBytes(f.bytes)} · {fmtDate(f.modified)}</i>
+              {f.kind === "texte" && <span><button className="link" onClick={() => openFile(f)}>Aperçu</button></span>}
+            </div>))}</div>
+        </>}
+        {preview && <div className="milo-resume">
+          <h4>Aperçu : {preview.path}</h4>
+          {preview.content !== undefined
+            ? (preview.path.endsWith(".md") ? <Markdown text={preview.content} /> : <pre className="wrap">{preview.content}</pre>)
+            : <p className="muted small">{preview.note || "Aperçu non disponible."}</p>}
+          <button className="link" onClick={() => setPreview(null)}>Fermer l'aperçu</button>
+        </div>}
         <div className="row">
           {cur.status === "en attente de validation" &&
             <button className="btn primary" onClick={() => resume(true)}>Valider l'étape coûteuse et continuer</button>}
@@ -112,14 +201,6 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
             <button className="btn" onClick={() => resume()}>Reprendre</button>}
         </div>
       </div>}
-      <div className="card">
-        <h3>Projets récents</h3>
-        {projects.length === 0 && <p className="muted small">Aucun projet Milo pour le moment.</p>}
-        <div className="plist">{projects.map((p) => (
-          <button key={p.id} className="bitem" onClick={() => loadCur(p.id)}>
-            <b>{p.idea}</b><i>{p.status} · {fmtDate(p.updated)} · dépensé {Number(p.spent_usd || 0).toFixed(4)} $</i>
-          </button>))}</div>
-      </div>
     </div>
   );
 }

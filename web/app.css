@@ -707,3 +707,13 @@ button.bitem:hover { background: rgba(46, 139, 255, .1); }
 .voicebar { flex-wrap: wrap; }
 .aview.compact .aview-title { flex-basis: 100%; }
 .field-end { display: flex; align-items: flex-end; }
+
+/* vue globale des projets Milo */
+.milo-progress { position: relative; display: block; height: 16px; margin-top: 6px; border: 1px solid var(--line); border-radius: 8px; background: rgba(92, 208, 255, .06); overflow: hidden; }
+.milo-progress-bar { display: block; height: 100%; background: linear-gradient(90deg, var(--blue), var(--cyan)); transition: width .4s ease; }
+.milo-progress-label { position: absolute; inset: 0; display: grid; place-items: center; font: 600 10.5px var(--mono); color: var(--text); text-shadow: 0 1px 3px rgba(0,0,0,.7); }
+.milo-resume { border: 1px solid var(--line2); border-radius: 12px; padding: 14px; margin: 14px 0; background: rgba(46, 139, 255, .06); display: grid; gap: 8px; }
+.milo-imgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin: 8px 0 14px; }
+.milo-img { margin: 0; display: grid; gap: 6px; }
+.milo-img img { width: 100%; max-height: 320px; object-fit: contain; border: 1px solid var(--line); border-radius: 10px; background: #000; }
+.milo-img-wait { display: grid; place-items: center; min-height: 120px; border: 1px dashed var(--line2); border-radius: 10px; color: var(--muted); font-size: 13px; }

@@ -5,6 +5,7 @@ session). L'accès distant de Muse passe par l'API séparée de milo.py, avec so
 propre jeton, et n'est jamais exposé par ces routes.
 """
 import re
+from urllib.parse import unquote
 
 
 class Bad(Exception):
@@ -32,25 +33,38 @@ def handle(app, method, path, q, body):
             raise Bad(400, str(e)) from None
         if b.get("launch", True):
             milo.run_async(project["id"])
-        return milo.get(project["id"])
+        return milo.project_detail(project["id"])
+    # Vue globale, lecture seule : aperçu d'un fichier regroupé dans le projet
+    # (réponse d'une IA, image Gemini, artefact…). Le chemin est protégé côté
+    # moteur : impossible de sortir du dossier du projet.
+    m = re.match(r"^/api/milo/projects/([\w-]+)/files/(.+)$", path)
+    if m and method == "GET":
+        try:
+            return milo.project_file(m.group(1), unquote(m.group(2)))
+        except ValueError as e:
+            raise Bad(404, str(e)) from None
     m = re.match(r"^/api/milo/projects/([\w-]+)(/run)?$", path)
     if m:
-        project = milo.get(m.group(1))
-        if not project:
-            raise Bad(404, "Projet Milo introuvable.")
         if m.group(2) and method == "POST":
+            project = milo.get(m.group(1))
+            if not project:
+                raise Bad(404, "Projet Milo introuvable.")
             b = body()
             milo.run_async(project["id"], approve_expensive=b.get("approve_expensive"))
-            return milo.get(project["id"])
+            return milo.project_detail(project["id"])
         if method == "GET":
-            return project
+            detail = milo.project_detail(m.group(1))
+            if not detail:
+                raise Bad(404, "Projet Milo introuvable.")
+            return detail
     if path == "/api/milo/learning" and method == "GET":
         return milo.learning()
     m = re.match(r"^/api/milo/projects/([\w-]+)/feedback$", path)
     if m and method == "POST":
         b = body()
         try:
-            return milo.feedback(m.group(1), str(b.get("task_id") or ""), str(b.get("rating") or ""))
+            milo.feedback(m.group(1), str(b.get("task_id") or ""), str(b.get("rating") or ""))
+            return milo.project_detail(m.group(1))
         except ValueError as e:
             raise Bad(400, str(e)) from None
     if path == "/api/milo/remote" and method == "GET":
