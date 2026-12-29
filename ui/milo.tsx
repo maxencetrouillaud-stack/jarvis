@@ -57,6 +57,12 @@ function SitePanel({ sites, idx, setIdx, onClose }: any) {
   const [tab, setTab] = useState("apercu");
   const [width, setWidth] = useState(560);
   const frame = useRef<HTMLDivElement>(null);
+  const game = useRef<HTMLIFrameElement>(null);
+  // Jouer directement dans Milo, comme un artefact Claude : le bouton
+  // « Jouer » donne le focus clavier à l'iframe (flèches, espace, touches
+  // du jeu). Cliquer dans le jeu fait la même chose. Aucun overlay sur
+  // l'aperçu, sandbox allow-scripts conservée (aucun accès au jeton).
+  const play = () => { setTab("apercu"); setTimeout(() => game.current?.focus(), 50); };
   const site = sites[Math.min(idx, sites.length - 1)];
   if (!site) return null;
   const download = () => {
@@ -79,6 +85,7 @@ function SitePanel({ sites, idx, setIdx, onClose }: any) {
       <div className="milo-browser-bar">
         <span className="milo-browser-dots" aria-hidden="true"><i /><i /><i /></span>
         <span className="milo-browser-addr" title={site.source}>{site.name}</span>
+        <button className="link" onClick={play} title="Donner le clavier au jeu">▶ Jouer</button>
         <button className="link" onClick={() => setReload(reload + 1)}>Recharger</button>
         <button className="link" onClick={() => frame.current?.requestFullscreen?.()}>Plein écran</button>
         <button className="link" onClick={download}>Télécharger</button>
@@ -92,8 +99,12 @@ function SitePanel({ sites, idx, setIdx, onClose }: any) {
           {sites.map((x: any, i: number) => <option key={i} value={i}>{x.final ? "★ Résultat final" : x.name} · {x.source}</option>)}
         </select>}
       </div>
+      {tab === "apercu" && <div className="muted small" style={{ padding: "4px 10px" }}>
+        Clique dans le jeu pour jouer — flèches, espace et touches du jeu marchent directement ici, comme un artefact Claude.
+      </div>}
       {tab === "apercu"
-        ? <iframe key={reload + site.name} className="milo-browser-frame" title={`Aperçu du site ${site.name}`}
+        ? <iframe key={reload + site.name} ref={game} tabIndex={0}
+            className="milo-browser-frame" title={`Aperçu du site ${site.name}`}
             sandbox="allow-scripts" src={site.url} />
         : <pre className="milo-side-code">{site.content}</pre>}
     </aside>
@@ -540,6 +551,14 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
         {cur.final?.message && <div className="milo-resume">
           <h4>Résultat final assemblé par Milo</h4>
           <p className="small">{cur.final.message}</p>
+          {cur.final.broken_html?.length > 0 && <button className="btn primary"
+            onClick={async () => {
+              try {
+                setCur(await api("POST", `/api/milo/projects/${cur.id}/repair-final`, {}));
+                loadList();
+                toast("Réparation créée : envoie la tâche « Réparation du code » dans Edge, puis récupère le résultat.");
+              } catch (e: any) { toast(e.message, "error"); }
+            }}>Réparer</button>}
           {cur.final.path && <p className="muted small">Fichier : {cur.final.path} ·
             les morceaux des IA restent consultables ci-dessous.</p>}
         </div>}

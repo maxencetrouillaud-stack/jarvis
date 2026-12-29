@@ -448,8 +448,12 @@ class MiloAssemblyTest(MiloTest):
         ws = self.milo.dir / project["id"]
         page = (ws / "resultat" / "index.html").read_text(encoding="utf-8")
         self.assertIn("+1", page)                       # le code du compteur
-        self.assertIn("Bienvenue sur le compteur", page)  # le texte intégré
-        self.assertIn("data:image/png;base64,", page)    # l'image incorporée
+        # 1.9.8 « le jeu ne se lance pas » : la page finale est le HTML de
+        # la tâche code SEUL et intact, aucun texte/image mélangé dedans.
+        self.assertEqual(page.strip(), COMPTEUR.strip())
+        self.assertNotIn("Bienvenue sur le compteur", page)
+        morceaux = (ws / "resultat" / "morceaux.md").read_text(encoding="utf-8")
+        self.assertIn("Bienvenue sur le compteur", morceaux)
         self.assertTrue((ws / "resultat" / "assets" / "visuel.png").is_file())
         self.assertTrue((ws / "resultat" / "LISEZ-MOI.md").is_file())
         # Le panneau de droite montre le résultat final par défaut (en premier),
@@ -457,7 +461,7 @@ class MiloAssemblyTest(MiloTest):
         detail = self.milo.project_detail(project["id"])
         self.assertTrue(detail["html_previews"][0]["final"])
         self.assertEqual(detail["html_previews"][0]["name"], "resultat/index.html")
-        self.assertIn("Bienvenue", detail["html_previews"][0]["content"])
+        self.assertNotIn("Bienvenue", detail["html_previews"][0]["content"])
         self.assertGreater(len(detail["html_previews"]), 1)
         self.assertIn("Résultat final assemblé", detail["final"]["message"])
         # Reprise : morceaux inchangés, aucun nouvel appel, même résultat.
@@ -1697,7 +1701,7 @@ class MiloSecondAccount196Test(unittest.TestCase):
         self.assertNotIn(".click()", content)  # jamais d'envoi automatique
         manifest = json.loads((root / "web/extension/manifest.json")
                               .read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "1.9.7")
+        self.assertEqual(manifest["version"], "1.9.8")
         self.assertNotIn("cookies", manifest["permissions"])
 
 
@@ -1803,4 +1807,257 @@ class MiloMobile197Test(unittest.TestCase):
         self.assertIn("Milo mobile", readme)
         self.assertIn("/milo/mobile/", readme)
         from jarvis_core import __version__
-        self.assertEqual(__version__, "1.9.7")
+        self.assertEqual(__version__, "1.9.8")
+
+
+class MiloEdgeLongResult198Test(unittest.TestCase):
+    """1.9.8 : réponses Edge longues entières, jamais coupées en silence.
+
+    Bug réel du test vélo (ordre 8ac5575438f6) : Gemini et Qwen coupés à
+    exactement 4 000 caractères, HTML assemblé incomplet/cassé."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        home = Path(self.tmp.name)
+        self.settings = Settings(home / "settings.json")
+        self.keys = SecretStore(home / "keys.json")
+        self.milo = Milo(self.settings, self.keys, FakeBrain(FREE_MODELS), home)
+        project = self.milo.create("Un petit jeu de vélo en un seul fichier HTML")
+        self.pid = project["id"]
+        code = [t for t in project["tasks"] if t["type"] == "code"][0]
+        self.tid = code["id"]
+        self.milo.set_task_channel(self.pid, self.tid, "page", "qwen")
+        self.milo.edge_token(create=True)
+
+    def tearDown(self):
+        threading.Event().wait(0.4)  # laisser finir un run en arrière-plan
+        self.tmp.cleanup()
+
+    def _fake_extension(self, replies):
+        def run():
+            for reply in replies:
+                command = self.milo.edge_poll(5)
+                assert command, "commande Edge attendue"
+                self.milo.edge_result(command["id"], reply(command))
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        return t
+
+    def test_long_edge_result_recovered_whole_and_assembled(self):
+        body = "\n".join(f"const ligne{i} = {i}; // code du jeu de vélo"
+                         for i in range(400))
+        html = ("```html\n<!DOCTYPE html><html><head><title>Vélo</title></head>"
+                f"<body><canvas></canvas><script>{body}\n"
+                "const FIN_DU_CODE = true;</script></body></html>\n```")
+        self.assertGreater(len(html), 4000)
+        ext = self._fake_extension([lambda c: {"ok": True, "result": html}])
+        out = self.milo.edge_fetch_task(self.pid, self.tid)
+        ext.join(5)
+        task = [t for t in out["project"]["tasks"] if t["id"] == self.tid][0]
+        self.assertEqual(task["status"], "terminée")
+        self.assertEqual(len(task["result"]), len(html.strip()))
+        self.assertIn("FIN_DU_CODE", task["result"])
+        # Statut distant : plus de plafond à 4 000, longueur annoncée.
+        status = self.milo.order_status(self.pid)
+        st = [t for t in status["tasks"] if t["title"] == task["title"]][0]
+        self.assertEqual(len(st["result"]), len(html.strip()))
+        self.assertEqual(st["result_chars"], len(html.strip()))
+        self.assertFalse(st["result_truncated"])
+        # Site final complet, fin du code présente.
+        final = out["project"]["final"]
+        self.assertNotIn("incomplet", final["status"])
+        page = (Path(self.tmp.name) / "milo_projects" / self.pid
+                / "resultat" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("FIN_DU_CODE", page)
+        self.assertIn("</html>", page)
+
+    def test_truncated_edge_result_refused_not_validated(self):
+        ext = self._fake_extension([lambda c: {
+            "ok": True, "result": "x" * 5000, "truncated": True,
+            "result_chars": 250000}])
+        with self.assertRaisesRegex(ValueError, "trop longue, coupée"):
+            self.milo.edge_fetch_task(self.pid, self.tid)
+        ext.join(5)
+        task = [t for t in self.milo.get(self.pid)["tasks"]
+                if t["id"] == self.tid][0]
+        self.assertNotEqual(task["status"], "terminée")
+        self.assertEqual(task["result"], "")
+        # Collage manuel trop long : refusé aussi, jamais tronqué en silence.
+        with self.assertRaisesRegex(ValueError, "trop longue"):
+            self.milo.submit_task_result(self.pid, self.tid, "y" * 1000001)
+        # Extension : drapeau explicite au lieu d'un slice silencieux.
+        content = (Path(__file__).resolve().parent.parent
+                   / "web/extension/content.js").read_text(encoding="utf-8")
+        self.assertIn("truncated: text.length > MAX", content)
+        self.assertIn("const MAX = 1000000", content)
+
+    def test_incomplete_html_warned_not_presented_as_complete_site(self):
+        cut = ("```html\n<!DOCTYPE html><html><body><script>"
+               "const PAL={ciel:\"#171034\", soleil:")
+        project = self.milo.submit_task_result(self.pid, self.tid, cut)
+        final = project["final"]
+        self.assertEqual(final["status"], "assemblé (incomplet)")
+        self.assertIn("HTML incomplet", final["message"])
+        self.assertIn("pas jouable", final["message"])
+        self.assertTrue(final["incomplete_html"])
+        readme = (Path(self.tmp.name) / "milo_projects" / self.pid
+                  / "resultat" / "LISEZ-MOI.md").read_text(encoding="utf-8")
+        self.assertIn("HTML incomplet", readme)
+
+    def test_preview_playable_like_claude_artifact(self):
+        # Demande de Maxence : tester le jeu directement dans Milo, comme
+        # un artefact Claude. Aperçu vivant = iframe sandboxée jouable,
+        # bouton Jouer (focus clavier), Plein écran, Recharger, libellé
+        # explicite, aucun overlay sur le jeu.
+        ui = (Path(__file__).resolve().parent.parent
+              / "ui/milo.tsx").read_text(encoding="utf-8")
+        for label in ("▶ Jouer", "Plein écran", "Recharger",
+                      "Clique dans le jeu pour jouer",
+                      'sandbox="allow-scripts"', "tabIndex={0}",
+                      "game.current?.focus()"):
+            self.assertIn(label, ui)
+        css = (Path(__file__).resolve().parent.parent
+               / "web/app.css").read_text(encoding="utf-8")
+        self.assertNotIn("pointer-events: none", css.split(".milo-browser-frame")[1].split("}")[0])
+
+    def test_version_198(self):
+        from jarvis_core import __version__
+        self.assertEqual(__version__, "1.9.8")
+        manifest = json.loads((Path(__file__).resolve().parent.parent
+                               / "web/extension/manifest.json")
+                              .read_text(encoding="utf-8"))
+        self.assertEqual(manifest["version"], "1.9.8")
+
+
+class MiloPausedProvider198Test(unittest.TestCase):
+    """1.9.8 : pause par IA. Plus de tokens Claude -> zéro tâche Claude,
+    ni API ni Page Edge ; cadrage/revue réattribués en gratuit."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name)
+        self.settings = Settings(home / "settings.json")
+        self.milo = Milo(self.settings, SecretStore(home / "keys.json"),
+                         FakeBrain(FREE_MODELS), home)
+        self.milo.edge_token(create=True)
+        self.milo.edge_poll(0)
+        self.assertTrue(self.milo.edge_status()["connected"])
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    IDEA = ("Crée une application complète avec interface design, image de logo, "
+            "rédige la documentation et le code, architecture complexe et revue critique")
+
+    def _assert_no_claude(self, plan):
+        self.assertEqual(plan["paused_providers"], ["anthropic"])
+        self.assertEqual(plan["estimate_usd"], 0.0)
+        for t in plan["tasks"]:
+            self.assertNotEqual(t["provider"], "anthropic", t)
+            self.assertTrue(all(c["provider"] != "anthropic" for c in t["candidates"]), t)
+            self.assertIn("Claude en pause", t["why"])
+        by_type = {t["type"]: t for t in plan["tasks"]}
+        # Cadrage et revue réattribués (local ou gratuite), jamais Claude.
+        for type_ in ("architecture", "review"):
+            self.assertIn(by_type[type_]["provider"],
+                          ("ollama", "gemini", "qwen", "openai"))
+
+    def test_setting_pause_claude(self):
+        self.settings.update({"milo_paused_providers": ["anthropic"]})
+        self._assert_no_claude(self.milo.plan(self.IDEA))
+
+    def test_sans_claude_in_idea(self):
+        self._assert_no_claude(self.milo.plan(
+            "Test via Edge sans Claude (pas de tokens) : " + self.IDEA))
+        self._assert_no_claude(self.milo.plan(
+            "Je n'ai plus de tokens Claude, " + self.IDEA))
+        # Sans la phrase et sans réglage, Claude reste disponible via Edge.
+        plan = self.milo.plan(self.IDEA)
+        self.assertEqual(plan["paused_providers"], [])
+        self.assertTrue(any(t["provider"] == "anthropic" for t in plan["tasks"]))
+
+    def test_ui_pause_toggle(self):
+        root = Path(__file__).resolve().parent.parent
+        panels = (root / "ui/panels.tsx").read_text(encoding="utf-8")
+        self.assertIn("Mettre ${label} en pause", panels)
+        self.assertIn("milo_paused_providers", panels)
+        self.assertIn("sans Claude", panels)
+
+
+class MiloFinalGame198Test(unittest.TestCase):
+    """1.9.8 « le jeu ne se lance pas » : site final = HTML code seul et
+    intact ; page cassée signalée + Réparer, pas d'aperçu blanc."""
+
+    GAME = ("<!DOCTYPE html>\n<html lang=\"fr\"><head><meta charset=\"utf-8\">"
+            "<title>Vélo</title><style>body{margin:0}canvas{display:block}</style></head>"
+            "<body><canvas id=\"c\"></canvas><script>"
+            "const cv=document.getElementById('c');let x=0;"
+            "addEventListener('keydown',e=>{if(e.key==='ArrowRight')x+=5;});"
+            "function boucle(){cv.getContext('2d').fillRect(x,10,20,20);"
+            "requestAnimationFrame(boucle);}boucle();"
+            "</script></body></html>")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name)
+        self.settings = Settings(home / "settings.json")
+        self.milo = Milo(self.settings, SecretStore(home / "keys.json"),
+                         FakeBrain(FREE_MODELS), home)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _project(self, game):
+        project = self.milo.create("Un jeu de vélo jouable")
+        pieces = [("design", "openai", "Direction artistique VELOX, rendu immersif, "
+                   "palette coucher de soleil, caméra fluide et animations soignées."),
+                  ("image", "gemini", "Ambiance ligne claire, cycliste de profil, "
+                   "casque blanc, maillot turquoise, fond transparent uni."),
+                  ("code", "qwen", game)]
+        project["tasks"] = [dict(project["tasks"][0], id=f"t{i}", type=type_,
+                                 provider=pid, channel="page", status="terminée",
+                                 result=result, depends_on=[])
+                            for i, (type_, pid, result) in enumerate(pieces)]
+        self.milo._save(project)
+        return project
+
+    def test_final_site_is_code_html_intact(self):
+        project = self._project(self.GAME)
+        done = self.milo.run(project["id"])
+        page = (self.milo.dir / project["id"] / "resultat" / "index.html") \
+            .read_text(encoding="utf-8")
+        self.assertEqual(page, self.GAME)  # intact, aucun mélange
+        self.assertNotIn("VELOX", page)
+        self.assertEqual(done["final"]["broken_html"], [])
+        morceaux = (self.milo.dir / project["id"] / "resultat" / "morceaux.md") \
+            .read_text(encoding="utf-8")
+        self.assertIn("VELOX", morceaux)
+
+    def test_broken_page_signaled_and_repair(self):
+        broken_game = self.GAME.replace("boucle();", "boucle(;")
+        project = self._project(broken_game)
+        done = self.milo.run(project["id"])
+        self.assertEqual(done["final"]["status"], "assemblé (cassé)")
+        self.assertTrue(done["final"]["broken_html"])
+        self.assertIn("Réparer", done["final"]["message"])
+        repaired = self.milo.repair_final(project["id"])
+        task = repaired["tasks"][-1]
+        self.assertEqual(task["title"], "Réparation du code (page finale cassée)")
+        self.assertEqual((task["provider"], task["channel"]), ("qwen", "page"))
+        self.assertEqual(task["status"], "à envoyer")
+        self.assertIn("boucle(;", task["brief"])
+
+    def test_validate_and_sandbox_inline_scripts(self):
+        from jarvis_core.milo import validate_html_page
+        self.assertEqual(validate_html_page(self.GAME), [])
+        self.assertTrue(validate_html_page(
+            self.GAME.replace("</html>", "")))
+        self.assertTrue(validate_html_page(
+            '<html><body><script src="https://exemple.com/jeu.js"></script>'
+            "</body></html>"))
+        root = Path(__file__).resolve().parent.parent
+        artifacts = (root / "jarvis_core/artifacts.py").read_text(encoding="utf-8")
+        self.assertIn("script-src 'unsafe-inline'", artifacts)
+        ui = (root / "ui/milo.tsx").read_text(encoding="utf-8")
+        self.assertIn("repair-final", ui)
+        self.assertIn(">Réparer</button>", ui)

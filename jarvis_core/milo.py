@@ -409,6 +409,16 @@ def _parse_plan(raw):
     return tasks or None
 
 
+# Plafond de lecture/stockage d'une réponse d'IA (Edge, collée, API).
+# Bug réel du test vélo (ordre 8ac5575438f6) : Gemini et Qwen arrivaient
+# coupés à 4 000 caractères dans le statut distant, et le HTML assemblé
+# était incomplet. Demande de Maxence : « illimité ou un truc énorme de
+# façon que je l'atteigne jamais ». Donc 1 000 000 de caractères : garde
+# technique anti-abus seulement, jamais atteinte en usage normal. Au-delà,
+# on refuse en le disant, jamais de troncature silencieuse.
+RESULT_MAX_CHARS = 1000000
+ORDER_RESULT_MAX_CHARS = 1000000
+
 _HTML_FENCE = re.compile(r"```(?:html|htm)\s*\n(.*?)```", re.IGNORECASE | re.DOTALL)
 _HTML_DOC = re.compile(r"(<!doctype\s+html.*?</html\s*>|<html[\s>].*?</html\s*>)",
                        re.IGNORECASE | re.DOTALL)
@@ -437,6 +447,58 @@ def extract_html_documents(text):
         if m:
             docs.append(m.group(1).strip())
     return docs
+
+
+def has_incomplete_html(text):
+    """Vrai si la réponse contient du HTML commencé mais pas terminé
+    (bloc ```html ou <html> sans </html>) : site coupé, pas jouable."""
+    text = text or ""
+    for candidate in _HTML_FENCE.findall(text):
+        low = candidate.lower()
+        if ("<html" in low or "<!doctype" in low or "<body" in low
+                or "<script" in low) and "</html" not in low:
+            return True
+    low = text.lower()
+    if ("<!doctype" in low or "<html" in low) and "</html" not in low:
+        return True
+    # Bloc de code jamais fermé après un début de page HTML.
+    if "```html" in low and "</html" not in low:
+        return True
+    return False
+
+
+def validate_html_page(page):
+    """Contrôle local d'une page finale : liste de problèmes en français
+    simple (vide = page saine). Bug réel : « le jeu ne se lance pas » avec
+    un aperçu blanc silencieux. On vérifie </html>, les balises script
+    fermées, l'équilibre de base du JavaScript inline (accolades,
+    parenthèses, crochets hors chaînes/commentaires) et les scripts
+    externes : l'aperçu sandboxé n'autorise que cdnjs/jsDelivr/unpkg,
+    tout le reste est bloqué et le jeu ne démarrera pas."""
+    problems = []
+    low = (page or "").lower()
+    if "</html" not in low:
+        problems.append("HTML incomplet : pas de </html>, le code est coupé")
+    opens = len(re.findall(r"<script\b", low))
+    closes = low.count("</script")
+    if opens > closes:
+        problems.append("balise <script> jamais fermée : JavaScript coupé")
+    for src in re.findall(r"<script[^>]+src\s*=\s*[\"']([^\"']+)", page or "", re.I):
+        host = (urlparse(src).hostname or "").lower()
+        if host and host not in ("cdnjs.cloudflare.com", "cdn.jsdelivr.net", "unpkg.com"):
+            problems.append(f"script externe bloqué dans l'aperçu ({host}) : "
+                            "tout doit être dans le fichier, ou venir de cdnjs/jsDelivr/unpkg")
+    for code in re.findall(r"<script(?![^>]*\bsrc\s*=)[^>]*>(.*?)</script\s*>",
+                           page or "", re.I | re.S):
+        stripped = re.sub(r"//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|`(?:\\.|[^`\\])*`",
+                          "", code, flags=re.S)
+        for a, b, label in (("{", "}", "accolades"), ("(", ")", "parenthèses"),
+                            ("[", "]", "crochets")):
+            if stripped.count(a) != stripped.count(b):
+                problems.append(f"JavaScript cassé : {label} déséquilibrées "
+                                f"({stripped.count(a)} ouvrantes, {stripped.count(b)} fermantes)")
+                break
+    return problems
 
 
 class Milo:
@@ -477,6 +539,26 @@ class Milo:
     def edge_pages_setting(self):
         """Réglage « utiliser les pages Edge en mode gratuit » (défaut : oui)."""
         return self.settings.get("milo_edge_pages_free", True) is not False
+
+    # 1.9.8 : pause par IA. Maxence n'a plus de tokens Claude et ne veut
+    # plus voir Claude en cadrage/revue de chaque projet. Réglage durable
+    # « Mettre Claude en pause » (Modèles, un clic, réversible quand les
+    # tokens reviennent) + détection dans l'idée (« sans Claude », « pas
+    # de tokens Claude »…) qui exclut l'IA pour ce projet même sans réglage.
+    _PAUSE_NAMES = {"anthropic": r"claude", "openai": r"chatgpt|chat gpt",
+                    "gemini": r"gemini", "qwen": r"qwen"}
+
+    def paused_providers(self, idea=""):
+        paused = {str(p) for p in (self.settings.get("milo_paused_providers") or [])
+                  if str(p) in PROVIDER_LABELS}
+        text = (idea or "").lower()
+        for pid, name in self._PAUSE_NAMES.items():
+            if re.search(rf"\b(sans|pas de|plus de|aucun|enlever|enlève|enleve|retirer|retire|"
+                         rf"exclure|exclus|ne pas utiliser|n'utilise pas)\b[^.;]{{0,30}}\b({name})\b", text) \
+                    or re.search(rf"\b({name})\b[^.;]{{0,20}}\ben pause\b", text) \
+                    or re.search(rf"\b(pas|plus) de tokens?\b[^.;]{{0,20}}\b({name})\b", text):
+                paused.add(pid)
+        return paused
 
     def edge_pages_active(self):
         """Pages Edge utilisables pour la répartition : réglage activé ET
@@ -755,7 +837,8 @@ class Milo:
             return acc
         return next((a for a in accounts if a["is_default"]), accounts[0] if accounts else None)
 
-    def _page_candidates(self, task_type, learned, difficulty="moyenne", edge_active=False):
+    def _page_candidates(self, task_type, learned, difficulty="moyenne", edge_active=False,
+                         excluded=frozenset()):
         """Candidats « page IA » : envoi par Maxence, coût API 0.
 
         Sans Edge : pénalité d'effort, une page ne remplace l'API gratuite
@@ -777,6 +860,8 @@ class Milo:
                 continue  # une tâche par IA ; le compte se choisit au clic
             seen_providers.add(page["provider"])
             pid = page["provider"]
+            if pid in excluded:
+                continue  # IA en pause : aucune tâche, ni API ni Page Edge
             if pid not in fiches:
                 continue
             strength = float(fiches[pid]["scores"].get(task_type, 5))
@@ -927,7 +1012,13 @@ class Milo:
                 result = f"Fichier importé depuis la page IA : {saved}"
         if len(result) < 1:
             raise ValueError("Collez le résultat de l'IA (texte ou code), ou importez un fichier.")
-        task["result"] = result[:200000]
+        if len(result) > RESULT_MAX_CHARS:
+            raise ValueError(
+                f"Réponse trop longue ({len(result)} caractères, maximum "
+                f"{RESULT_MAX_CHARS}) : elle serait coupée, donc Milo ne la "
+                "valide pas comme complète. Demande à l'IA une version plus "
+                "courte ou en plusieurs morceaux, puis réessaie.")
+        task["result"] = result
         task["status"] = "terminée"
         task["manual_status"] = "résultat reçu"
         task["cost_usd"] = 0.0
@@ -992,6 +1083,49 @@ class Milo:
                 stale = ws / name
                 if stale.is_file():
                     stale.unlink()
+        self._save(project)
+        return project
+
+    def repair_final(self, pid):
+        """« Réparer » : la page finale est cassée (validate_html_page),
+        on renvoie le code à l'IA code (même IA, même canal Edge/API)
+        dans une nouvelle tâche de correction, au lieu d'un aperçu blanc
+        silencieux. L'ancien résultat reste consultable."""
+        project = self.get(pid)
+        if not project:
+            raise ValueError("Projet Milo introuvable.")
+        final = project.get("final") or {}
+        broken = final.get("broken_html") or []
+        base = next((t for t in project["tasks"]
+                     if t["id"] == final.get("repair_task_id")), None)
+        if not broken or not base:
+            raise ValueError("Rien à réparer : la page finale n'est pas signalée cassée.")
+        docs = extract_html_documents(base.get("result") or "")
+        code = docs[0] if docs else (base.get("result") or "")
+        task = dict(base)
+        task.update({
+            "id": f"repair-{uuid.uuid4().hex[:6]}", "type": "code",
+            "title": "Réparation du code (page finale cassée)",
+            "brief": ("Corrige ce code HTML pour qu'il se lance dans l'aperçu : "
+                      + "; ".join(broken)
+                      + ". Réponds uniquement par la page HTML complète corrigée "
+                        "(<!DOCTYPE html>…</html>), CSS et JavaScript intégrés, "
+                        "aucune ressource réseau hors cdnjs/jsDelivr/unpkg.\n\n"
+                        f"Code à corriger :\n{code}"),
+            "depends_on": [], "result": "", "error": "", "feedback": "",
+            "attempts": [], "cost_usd": 0.0,
+            "edge_tab_id": None, "edge_tab_url": "", "edge_profile_id": "",
+            "why": f"Réparation → {PROVIDER_LABELS.get(base['provider'], base['provider'])} : "
+                   "renvoi du code cassé à l'IA code pour correction."})
+        if task.get("channel") == "page":
+            task["status"] = task["manual_status"] = "à envoyer"
+            project["status"] = "en attente d'envoi manuel"
+        else:
+            task["status"] = "à faire"
+            task["manual_status"] = ""
+            project["status"] = "planifié"
+        task["prompt"] = self._task_prompt(project, task)
+        project["tasks"] = list(project["tasks"]) + [task]
         self._save(project)
         return project
 
@@ -1099,9 +1233,13 @@ class Milo:
 
     def edge_result(self, command_id, payload):
         payload = payload if isinstance(payload, dict) else {}
+        raw_result = str(payload.get("result") or "")
         result = {"ok": bool(payload.get("ok")),
                   "message": str(payload.get("message") or "")[:500],
-                  "result": str(payload.get("result") or "")[:200000],
+                  "result": raw_result,
+                  "result_chars": len(raw_result),
+                  "truncated": bool(payload.get("truncated"))
+                  or len(raw_result) > RESULT_MAX_CHARS,
                   "tab_url": str(payload.get("tab_url") or "")[:500],
                   "tab_id": payload.get("tab_id") if isinstance(payload.get("tab_id"), int) else None,
                   "profile_id": self._clean_profile_id(payload.get("profile_id")),
@@ -1220,13 +1358,22 @@ class Milo:
         # tâche avec un bout. Une vraie réponse courte peut toujours être
         # collée à la main dans Milo.
         fragment = bool(out["ok"]) and 0 < len(result) < 350
-        if not out["ok"] or not result or fragment:
+        too_long = bool(out["ok"]) and (out.get("truncated")
+                                        or len(result) > RESULT_MAX_CHARS)
+        if not out["ok"] or not result or fragment or too_long:
             project = self.get(pid)
             task = self._find_task(project, task_id)
             task["manual_status"] = "clique Récupérer le résultat"
             task["status"] = "clique Récupérer le résultat"
             message = out["message"] or ""
-            if fragment:
+            if too_long:
+                message = (f"Réponse trop longue, coupée : l'IA a écrit plus de "
+                           f"{RESULT_MAX_CHARS} caractères dans Edge, Milo ne la "
+                           "valide pas comme complète. Demande à l'IA une version "
+                           "plus courte ou en plusieurs morceaux, puis clique à "
+                           "nouveau « Récupérer le résultat dans Edge », ou colle "
+                           "la réponse toi-même dans Milo.")
+            elif fragment:
                 message = (f"Réponse pas encore prête ou fragment trop court "
                            f"({len(result)} caractères lus dans Edge) : attends la fin "
                            "de la réponse de l'IA, puis clique à nouveau "
@@ -1626,7 +1773,8 @@ class Milo:
                 return {"reset": True, "archive": archive.name}
             return {"reset": True, "archive": ""}
 
-    def _rank_providers(self, task_type, difficulty, avail, prices, learned, min_tier=None):
+    def _rank_providers(self, task_type, difficulty, avail, prices, learned, min_tier=None,
+                        excluded=frozenset()):
         """Classe les IA disponibles pour un type de tâche, de la meilleure à la moins bonne.
 
         Score = point fort de la fiche (note /10 × 10) + petite prime de
@@ -1649,6 +1797,8 @@ class Milo:
             (FREE_ROUTING if free else DEFAULT_ROUTING).get(task_type, []))}
         ranked = []
         for pid in pool:
+            if pid in excluded:
+                continue  # IA en pause : aucune tâche, ni API ni Page Edge
             models = avail.get(pid, [])
             if free:
                 models = free_models(pid, models)
@@ -1831,7 +1981,7 @@ class Milo:
         return project
 
     # ------------------------------------------------------------------ planification
-    def plan(self, idea):
+    def plan(self, idea, extra_paused=()):
         """Plan local (Ollama ou règles) + répartition + estimation. Aucun token externe."""
         idea = (idea or "").strip()
         if len(idea) < 4:
@@ -1865,6 +2015,7 @@ class Milo:
         # connecte après (copier/coller en secours).
         wants_edge = bool(re.search(r"\b(edge|pages? ia|dans mon navigateur)\b", idea, re.I))
         edge_active = self.edge_pages_setting() and (self.edge_status()["connected"] or wants_edge)
+        paused = self.paused_providers(idea) | {p for p in extra_paused if p in PROVIDER_LABELS}
         total = 0.0
         for t in tasks:
             t["difficulty"] = assess_difficulty(t["brief"] + " " + idea, t["type"])
@@ -1878,8 +2029,10 @@ class Milo:
             # et historique compris. Jamais la même tâche à toutes les IA.
             ranked = self._rank_providers(
                 t["type"], t["difficulty"], avail, prices, learned,
-                min_tier=min(3, DIFFICULTY_TIER[t["difficulty"]] + bonus))
-            pages = self._page_candidates(t["type"], learned, t["difficulty"], edge_active)
+                min_tier=min(3, DIFFICULTY_TIER[t["difficulty"]] + bonus),
+                excluded=paused)
+            pages = self._page_candidates(t["type"], learned, t["difficulty"], edge_active,
+                                          excluded=paused)
             merged = sorted(ranked + pages, key=lambda c: -c["score"])
             # Les deux canaux restent proposés et affichés (API / Page Edge).
             # Avec Edge connecté, le meilleur score gagne vraiment : Claude
@@ -1897,6 +2050,11 @@ class Milo:
             if ranked or pages:
                 best = merged[0] if edge_active else (ranked[0] if ranked else pages[0])
                 self._apply_candidate(t, best)
+                if paused:
+                    labels = ", ".join(PROVIDER_LABELS[p] for p in sorted(paused))
+                    who = "le local" if best["provider"] == "ollama" else best["label"]
+                    t["why"] += f" {labels} en pause : aucune tâche pour elle, " \
+                                f"{TASK_TYPES[t['type']].lower()} par {who}."
                 t["prompt"] = (f"Projet : {idea[:500]}\nTâche ({TASK_TYPES[t['type']]}) : {t['brief']}"
                                "\nRéponds en français, de façon complète mais sans bavardage.")
             else:
@@ -1910,6 +2068,7 @@ class Milo:
                 "distribution": [t["why"] for t in tasks if t.get("why")],
                 "learning_notes": learned["notes"],
                 "free_mode": self.free_mode(),
+                "paused_providers": sorted(paused),
                 "edge_pages_active": edge_active,
                 "estimate_usd": 0.0 if self.free_mode() else round(total, 6),
                 "budget_usd": 0.0 if self.free_mode() else float(self.settings.get("milo_budget_project_usd", 5.0) or 0)}
@@ -2036,7 +2195,7 @@ class Milo:
         prompt = (f"Projet : {project['idea'][:500]}\nAssemble ces morceaux HTML en UNE page "
                   "HTML complète et fonctionnelle (<!doctype html>…</html>), CSS et JavaScript "
                   "intégrés, sans aucune ressource réseau. Réponds uniquement par le code HTML.\n\n"
-                  + "\n\n".join(fragments)[:12000])
+                  + "\n\n".join(fragments)[:ORDER_RESULT_MAX_CHARS])
         for pid in order:
             for model in avail.get(pid, [])[:1]:
                 try:
@@ -2076,6 +2235,8 @@ class Milo:
                 uri = f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
             images.append({"name": f["name"], "path": f"assets/{f['name']}", "uri": uri})
         candidates = self._html_candidates(project)
+        incomplete_html = [t["title"] for t in done
+                           if has_incomplete_html(t.get("result") or "")]
         assembled_by = "Milo, en local (règles, sans token)"
         missing = [t["title"] for t in project.get("tasks") or []
                    if not str(t.get("status", "")).startswith("terminée")]
@@ -2093,27 +2254,30 @@ class Milo:
                        f"<title>{_html.escape(project['idea'][:80])}</title></head>"
                        f"<body>\n{body}\n</body></html>")
                 candidates = [(1, done[0], doc)]
+        broken = []
+        repair_task_id = ""
         if candidates:
             _, base_task, page = candidates[0]
-            extras = []
-            for t in done:
-                if t["id"] == base_task["id"] or t["type"] not in self._TEXT_INTO_SITE:
-                    continue
-                text = self._piece_text(t)
-                if len(text) >= 40:
-                    paras = "".join(f"<p>{_html.escape(p.strip())}</p>"
-                                    for p in re.split(r"\n\s*\n", text) if p.strip())
-                    extras.append(f"<section><h2>{_html.escape(t['title'])}</h2>{paras}</section>")
-            for img in images:
-                if img["uri"]:
-                    extras.append(f"<section><h2>{_html.escape(img['name'])}</h2>"
-                                  f"<img src=\"{img['uri']}\" alt=\"{_html.escape(img['name'])}\" "
-                                  "style=\"max-width:100%\"></section>")
-            if extras:
-                block = ("\n<!-- Assemblé par Milo : morceaux des autres IA intégrés au résultat final -->\n"
-                         + "\n".join(extras) + "\n")
-                page = (re.sub(r"</body\s*>", block + "</body>", page, count=1, flags=re.I)
-                        if re.search(r"</body\s*>", page, re.I) else page + block)
+            # Le site final = le HTML complet de la tâche code, SEUL et
+            # intact. Bug réel « le jeu ne se lance pas » : Milo injectait
+            # les textes ChatGPT/Gemini en <section> avant </body>, ce qui
+            # cassait la mise en page plein écran du jeu. Les autres
+            # morceaux vivent à côté (resultat/morceaux.md), jamais dans
+            # la page du jeu.
+            others = [t for t in done if t["id"] != base_task["id"]]
+            if others or images:
+                lines = [f"# Morceaux des autres IA — {project['idea']}", "",
+                         "Ces textes ne sont pas mélangés à la page du site "
+                         "(index.html reste le code complet, intact).", ""]
+                for t in others:
+                    lines += [f"## {t['title']} ({t['provider']})", "",
+                              (t.get("result") or "").strip(), ""]
+                for img in images:
+                    lines += [f"![{img['name']}]({img['path']})", ""]
+                (out / "morceaux.md").write_text("\n".join(lines), encoding="utf-8")
+            broken = validate_html_page(page)
+            if broken:
+                repair_task_id = base_task["id"]
             (out / "index.html").write_text(page, encoding="utf-8")
             kind, path = "site", "resultat/index.html"
         else:
@@ -2148,16 +2312,36 @@ class Milo:
             f"({', '.join(sources)}). Le fichier à ouvrir est `index.html`"
             + (" (document : `resultat.md`).\n" if kind == "document" else ".\n")
             + "Les morceaux d'origine restent dans le dossier du projet et dans le détail Milo.\n"
-            + (f"\nAttention, projet incomplet : il manque {', '.join(missing)}.\n" if missing else ""),
+            + (f"\nAttention, projet incomplet : il manque {', '.join(missing)}.\n" if missing else "")
+            + (f"\nAttention, HTML incomplet (pas de </html>) dans : "
+               f"{', '.join(incomplete_html)}. Le site assemblé peut être "
+               "cassé ou pas jouable : relance cette tâche ou demande à "
+               "l'IA le code complet.\n" if incomplete_html else "")
+            + (f"\nAttention, page finale cassée : {'; '.join(broken)}. "
+               "Clique « Réparer » dans Milo pour renvoyer le code à "
+               "l'IA code pour correction.\n" if broken else ""),
             encoding="utf-8")
-        status = "assemblé (partiel)" if missing else "assemblé"
+        status = ("assemblé (cassé)" if broken
+                  else "assemblé (incomplet)" if incomplete_html
+                  else "assemblé (partiel)" if missing else "assemblé")
         message = (f"Résultat final assemblé par Milo à partir de {len(done)} morceau(x) des IA : "
                    "il s'ouvre à droite de l'écran."
-                   + (f" Attention, il manque : {', '.join(missing)}." if missing else ""))
+                   + (f" Attention, il manque : {', '.join(missing)}." if missing else "")
+                   + (f" Attention, HTML incomplet (pas de </html>) dans : "
+                      f"{', '.join(incomplete_html)} : le site peut être cassé "
+                      "ou pas jouable, ce n'est pas un site final complet. "
+                      "Relance cette tâche pour récupérer le code entier."
+                      if incomplete_html else "")
+                   + (f" Attention, la page finale est cassée : {'; '.join(broken)}. "
+                      "Clique « Réparer » ci-dessous : Milo renverra le code "
+                      "à l'IA code pour correction, au lieu d'un aperçu blanc."
+                      if broken else ""))
         return {"status": status, "kind": kind, "path": path,
                 "preview_path": "resultat/index.html", "message": message,
                 "sources": sources, "assembled_by": assembled_by, "cost_usd": 0.0,
-                "missing": missing, "assembled_at": time.time()}
+                "missing": missing, "incomplete_html": incomplete_html,
+                "broken_html": broken, "repair_task_id": repair_task_id,
+                "assembled_at": time.time()}
 
     def _assemble(self, project, complete=None):
         """Étape d'assemblage après les tâches. Ne refait rien si les morceaux
@@ -2524,16 +2708,26 @@ class Milo:
             avail = {pid: free_models(pid, ms) for pid, ms in avail.items()}
             # Replis dans l'ordre des points forts pour ce type de tâche
             # (l'IA prévue au plan d'abord), le local illimité en dernier.
+            paused = self.paused_providers() | set(project.get("paused_providers") or [])
             ranked = [c["provider"] for c in self._rank_providers(
-                task["type"], task["difficulty"], avail, prices, self.learning())]
-            order = ranked or FREE_ROUTING.get(task["type"], FREE_ROUTING["general"])
-            providers = ([task["provider"]] if task["provider"] in FREE_PROVIDERS else []) + \
+                task["type"], task["difficulty"], avail, prices, self.learning(),
+                excluded=paused)]
+            order = [p for p in (ranked or FREE_ROUTING.get(task["type"], FREE_ROUTING["general"]))
+                     if p not in paused]
+            providers = ([task["provider"]] if task["provider"] in FREE_PROVIDERS
+                         and task["provider"] not in paused else []) + \
                 [pid for pid in order if pid != task["provider"]]
             if "ollama" in providers:  # le local, illimité, toujours en dernier repli
                 providers.remove("ollama")
                 providers.append("ollama")
         else:
-            providers = [task["provider"]]
+            paused = self.paused_providers() | set(project.get("paused_providers") or [])
+            providers = [] if task["provider"] in paused else [task["provider"]]
+            if not providers:
+                task["status"] = "bloquée"
+                task["error"] = (f"{PROVIDER_LABELS.get(task['provider'], task['provider'])} "
+                                 "est en pause : réactive-la dans Modèles, ou relance le projet.")
+                return
         base_tier = task["tier"] or DIFFICULTY_TIER[task["difficulty"]]
         fallbacks = []
         for provider in providers:
@@ -2740,7 +2934,8 @@ class Milo:
                     f"Modification demandée : {text[:1500]}. "
                     "Reprends le résultat actuel, applique uniquement cette modification, "
                     "et livre le résultat final complet mis à jour.")
-            plan = self.plan(idea)
+            plan = self.plan(idea, extra_paused=project.get("paused_providers") or ())
+            project["paused_providers"] = plan["paused_providers"]
             stamp = uuid.uuid4().hex[:6]
             new_tasks = []
             for i, t in enumerate(plan["tasks"]):
@@ -2949,7 +3144,7 @@ class Milo:
         except ValueError:
             return ""
         if target.is_file() and target.suffix.lower() in (".md", ".txt"):
-            return target.read_text(encoding="utf-8", errors="replace")[:20000]
+            return target.read_text(encoding="utf-8", errors="replace")[:ORDER_RESULT_MAX_CHARS]
         return ""
 
     def order_status(self, oid):
@@ -2970,7 +3165,11 @@ class Milo:
                            "provider": t["provider"], "model": t["model"],
                            "channel": t.get("channel", "api"),
                            "manual_status": t.get("manual_status", ""),
-                           "result": t.get("result", "")[:4000]} for t in p["tasks"]]}
+                           "result": (t.get("result") or "")[:ORDER_RESULT_MAX_CHARS],
+                           "result_chars": len(t.get("result") or ""),
+                           "result_truncated": len(t.get("result") or "")
+                           > ORDER_RESULT_MAX_CHARS}
+                          for t in p["tasks"]]}
 
 
 def make_remote_handler(milo: Milo):

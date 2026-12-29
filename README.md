@@ -202,7 +202,7 @@ l'ouverture de packs). Journal des exécutions, pause et suppression. Pour
 une action dans un compte ou un jeu, Milo prépare et demande votre
 confirmation ; il ne clique jamais à votre place et ne dépense rien.
 
-### Accès distant (Muse → Milo) et Milo mobile (1.9.7)
+### Accès distant (Muse → Milo) et Milo mobile (1.9.7, réponses longues en 1.9.8)
 
 Réglages → « Accès distant (Muse → Milo) » : activez, générez le jeton
 (affiché une seule fois, à coller uniquement dans le formulaire sécurisé de
@@ -225,6 +225,31 @@ direct, résultat final lisible, historique des ordres envoyés depuis le
 mobile, lecture vocale des réponses en option. Pas d'appel vocal temps
 réel en v1. Garde d'hôte/origine : local et `*.ts.net` uniquement, rien
 d'exposé sur Internet, l'interface locale (8775) n'est jamais servie.
+
+Depuis la 1.9.8, les réponses récupérées dans Edge sont gardées entières
+(plafond énorme de 1 000 000 de caractères, jamais atteint en usage
+normal, longueur annoncée dans le statut distant). Une réponse encore
+plus longue est refusée avec le message
+« réponse trop longue, coupée » au lieu d'être tronquée en silence, et un
+HTML incomplet (pas de `</html>`) est signalé dans le résultat final au
+lieu d'être présenté comme un site jouable. Après la mise à jour,
+rechargez l'extension dans `edge://extensions`.
+
+**Mettre une IA en pause (1.9.8)** : plus de tokens Claude ? Dans
+Modèles, activez « Mettre Claude en pause » (idem ChatGPT, Gemini,
+Qwen) : Milo ne lui donne plus aucune tâche, ni API ni page Edge, et le
+cadrage/la revue partent vers le modèle local ou la meilleure IA
+gratuite. Désactivez quand les tokens reviennent. Écrire « sans
+Claude » ou « pas de tokens Claude » dans l'idée d'un projet l'exclut
+aussi, juste pour ce projet.
+
+**Jeu qui ne se lance pas (1.9.8)** : le site final est le HTML complet
+de la tâche code, seul et intact ; les textes des autres IA vivent à
+côté dans `resultat/morceaux.md`, jamais mélangés à la page du jeu.
+Milo contrôle la page (</html>, JavaScript inline équilibré, scripts
+externes autorisés seulement depuis cdnjs/jsDelivr/unpkg) : si elle est
+cassée, il le dit clairement et propose « Réparer », qui renvoie le
+code à l'IA code pour correction, au lieu d'un aperçu blanc.
 
 ## Chat, voix et mémoire
 

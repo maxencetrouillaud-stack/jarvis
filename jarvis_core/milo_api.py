@@ -124,6 +124,16 @@ def handle(app, method, path, q, body):
         if b.get("launch"):
             milo.run_async(project["id"])
         return milo.project_detail(project["id"], sign=sign)
+    m = re.match(r"^/api/milo/projects/([\w-]+)/repair-final$", path)
+    if m and method == "POST":
+        try:
+            project = milo.repair_final(m.group(1))
+        except ValueError as e:
+            raise Bad(400, str(e)) from None
+        if any(t.get("channel") != "page" and t["status"] == "à faire"
+               for t in project["tasks"]):
+            milo.run_async(m.group(1))
+        return milo.project_detail(m.group(1), sign=sign)
     m = re.match(r"^/api/milo/projects/([\w-]+)/tasks/([\w-]+)/(channel|prepare|sent|fetch|result|edge-send|edge-fetch|delete-result)$", path)
     if m and method == "POST":
         pid, task_id, action = m.groups()
