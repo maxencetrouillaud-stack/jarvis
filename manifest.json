@@ -1,7 +1,7 @@
 {
  "app": "jarvis",
- "version": "0.8.2",
- "notes": "Milo : nom Milo partout, modèle local Ollama par défaut et Gemini Helium seul en secours",
+ "version": "0.8.3",
+ "notes": "Milo : mode gratuit par défaut (local, Gemini Helium, Qwen gratuit ; Claude et ChatGPT en pause, budget 0)",
  "published": "2026-12-29",
  "files": {
   "Installer Jarvis.bat": {
@@ -13,8 +13,8 @@
    "size": 426
   },
   "README.md": {
-   "sha256": "f241945d9f94f2dfe360bf6427aadf1548f6cb0d4ac30d65c23114ca9156325a",
-   "size": 43210
+   "sha256": "8c9b1f57656467ff9f2c4d667ffe35f51b58bc52904bfe2f8e4854e6c568b6ca",
+   "size": 43996
   },
   "install.ps1": {
    "sha256": "0b6372d629e8c0604269d3b0a7d7fd02fc5d3aef45e1660dfda4ba82ed5a29cc",
@@ -29,7 +29,7 @@
    "size": 27304
   },
   "jarvis_core/__init__.py": {
-   "sha256": "876243b884cce5751825cf21919c120b463112c0d9c69edb4343ef47e6c7cc2a",
+   "sha256": "b0d06a915873d530d170df2eff72b8769d3ba125a998694337020f14026563fb",
    "size": 102
   },
   "jarvis_core/__main__.py": {
@@ -57,8 +57,8 @@
    "size": 34565
   },
   "jarvis_core/config.py": {
-   "sha256": "dcfb0f933da9b2755707f16bd436d93be0c995e96b6f06d266642b5f18af0be7",
-   "size": 10387
+   "sha256": "85f68a782e87bc612b2ba24f4428a04c67ee6f4b6da03bff1738948a54c28ce9",
+   "size": 10505
   },
   "jarvis_core/extract.py": {
    "sha256": "b7d35ed781031a71d29be88a60eb680518bed23165effaeda9e53d6b4c344e88",
@@ -97,8 +97,8 @@
    "size": 36328
   },
   "jarvis_core/milo.py": {
-   "sha256": "af0ccb9e682e0e2ab655444b3c517743c137cfc7a49dc2745e83572241909cf9",
-   "size": 42149
+   "sha256": "6ba20dcdb93010182b084bd205cc240efa5ef265acdd9d8d2ef39d2949cd037a",
+   "size": 47038
   },
   "jarvis_core/milo_api.py": {
    "sha256": "f7b42ffac34796b50434c90f25e793d18ba9769dfef2194ee76097f4000e11b2",
@@ -181,8 +181,8 @@
    "size": 25391
   },
   "tests/test_milo.py": {
-   "sha256": "79505fbc4dbfb27ae8345b2ca79171d7a0313da90621a9090a333dab748283fa",
-   "size": 13504
+   "sha256": "4767bf5c842d09cb1afaa55f385a145f0d72d29172536bfd3ab6e265e0b2797e",
+   "size": 17952
   },
   "tests/test_modules.py": {
    "sha256": "d2b54d372e49efd666ab6d672971b77e248e918b21dd67fb3c48c05d999945ed",
@@ -205,8 +205,8 @@
    "size": 1094
   },
   "ui/api.ts": {
-   "sha256": "401def3ae44ebe660692e04ac79f7d1f7a760677f06e36150adf3cfa307996d0",
-   "size": 7501
+   "sha256": "b31b308af3c537a5fa164aac7bde8bbfba2d8a396ae904da1260824c8d9bd66d",
+   "size": 7527
   },
   "ui/artifacts.tsx": {
    "sha256": "49b59b66e3e4dfdc6266c88de29ae25883d27a8be0af6c7ef3999c5c6d01ae58",
@@ -245,12 +245,12 @@
    "size": 10248
   },
   "ui/milo.tsx": {
-   "sha256": "df0d4f6a4e594649269f948ecfad6a6450f64e9b9f02545f66154f206a76765b",
-   "size": 10800
+   "sha256": "bb8e7e63226f060bbe5ff50568532fd45fbb14f6ca84fc24980a6e7b66b4bcc2",
+   "size": 10897
   },
   "ui/panels.tsx": {
-   "sha256": "506a02a0849d9f6b66071171cbd082ba903c1b029047696cef186467f5a453b4",
-   "size": 50759
+   "sha256": "b0a6eb607dec3421ddd082c84579e3acfdfe5b5153c84c0cb8606393bb48ba0f",
+   "size": 51211
   },
   "ui/projects.tsx": {
    "sha256": "f1f4cf07b89935f72e4e76e20b60b4f4d204930005c2691220fef05b1c2b0221",
@@ -289,8 +289,8 @@
    "size": 61316
   },
   "web/app.js": {
-   "sha256": "931ab65e471334c90c42ddd70c50ebaac22fa8901d0d92fbaf657c296aeb6fde",
-   "size": 598968
+   "sha256": "4382e64ea4fb22e42b929f85e8456520ab01692fc5c131aa9f6ac936d9f13ee8",
+   "size": 599478
   },
   "web/icon.svg": {
    "sha256": "565f170402e6bd608cfa9fb9712e7df88d8cb2163ede94e957d25a5c176e0c7d",
@@ -301,5 +301,5 @@
    "size": 387
   }
  },
- "ref": "eca979ed915f7b66f5e78aa2ae3ed6cfc8ac8e18"
+ "ref": "7703b1f33f9967b40babfa611859f0694a78cc0f"
 }
