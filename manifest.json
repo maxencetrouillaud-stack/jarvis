@@ -1,7 +1,7 @@
 {
  "app": "jarvis",
- "version": "0.8.7",
- "notes": "Milo 0.8.7 : répartition des tâches selon les points forts de chaque IA, fiches modifiables, plan expliqué, apprentissage local réversible",
+ "version": "0.8.8",
+ "notes": "Milo 0.8.8 : pages IA semi-automatiques (Claude, ChatGPT, Gemini, Qwen), import d'un projet commencé, agents planifiés avec confirmation avant action irréversible",
  "published": "2026-12-29",
  "files": {
   "Installer Jarvis.bat": {
@@ -13,8 +13,8 @@
    "size": 426
   },
   "README.md": {
-   "sha256": "95e05c40d699fe8c4bb313d29aac12550415893e46b31fb96fee3a67d9dc0d8c",
-   "size": 48376
+   "sha256": "ae0d38eba67430979f7ae6265399b314ffb94234180e75a8cf854701827e8606",
+   "size": 51234
   },
   "install.ps1": {
    "sha256": "0b6372d629e8c0604269d3b0a7d7fd02fc5d3aef45e1660dfda4ba82ed5a29cc",
@@ -29,7 +29,7 @@
    "size": 27304
   },
   "jarvis_core/__init__.py": {
-   "sha256": "0b90531ea3cd0eb9a67b31773164d4971988fcc101786a40766a83e58eb421a1",
+   "sha256": "5de3a3b7883f42e26d50517143c9fc90c7fcf3f87501384e514164d555e42c10",
    "size": 102
   },
   "jarvis_core/__main__.py": {
@@ -57,8 +57,8 @@
    "size": 34565
   },
   "jarvis_core/config.py": {
-   "sha256": "df6b7f25f055e04cff0493a19f4b021c17b38e7d3a1cb39dc68f8e170e5f107e",
-   "size": 10669
+   "sha256": "80b56879c01f1d607ed1478860b71f1c8a1c9b63e116139a5ebb269457149100",
+   "size": 10900
   },
   "jarvis_core/extract.py": {
    "sha256": "b7d35ed781031a71d29be88a60eb680518bed23165effaeda9e53d6b4c344e88",
@@ -97,12 +97,12 @@
    "size": 36328
   },
   "jarvis_core/milo.py": {
-   "sha256": "3dd7fad06c4bb2577c98ba5d3a258e209278413e596d2517adaa6d1c9b92941d",
-   "size": 84546
+   "sha256": "fb0416e22708eb761878951015eadea3d933c845fee2ebd0fbfd7a066a555b95",
+   "size": 118332
   },
   "jarvis_core/milo_api.py": {
-   "sha256": "a13506653f7ff18f204d1fe5ef88da4105864c1d297576568a64b64b4bdf7260",
-   "size": 4340
+   "sha256": "067c54c2d86729109298d5f434aa4d7901d6b787770941938999c800994ef759",
+   "size": 8357
   },
   "jarvis_core/missions.py": {
    "sha256": "7f5f81740a6c2f7e4a72d374241d18a4dc07d9a1cf156ff2af0c77eccdf27673",
@@ -181,8 +181,8 @@
    "size": 25391
   },
   "tests/test_milo.py": {
-   "sha256": "54c4bb2f02e0ae3f0b7cc66b7a7295e22f270f45093bb3a11b9cd1c5e10bc43b",
-   "size": 40449
+   "sha256": "bc0809bf32c139a9cab735ebe4b74332a9d78815bf6f0d99a68f677c6baf479e",
+   "size": 54642
   },
   "tests/test_modules.py": {
    "sha256": "d2b54d372e49efd666ab6d672971b77e248e918b21dd67fb3c48c05d999945ed",
@@ -213,8 +213,8 @@
    "size": 17947
   },
   "ui/browser.tsx": {
-   "sha256": "5ee568feba90b2732ec7b690b78ea09028008f693c4c8bfc44e7dd3117ebc086",
-   "size": 19433
+   "sha256": "83640d29988be9c42e35940cd4db3238aa568d5ed0dfe5663edb1ef8eb18cfa9",
+   "size": 21366
   },
   "ui/center.tsx": {
    "sha256": "a112e2b293aab8e44e39d07cf17e305cc3f94e956826d8d2fd62c9192c800713",
@@ -241,12 +241,12 @@
    "size": 43767
   },
   "ui/main.tsx": {
-   "sha256": "cf48c4924bc20f0707ce96610eefb72bfcc9638c9b6e4b83814279343373a96b",
-   "size": 10248
+   "sha256": "e71af240b35c0c6fead453d8c84c9d11b1e9759f92a544444deb8b528bb5ddac",
+   "size": 10264
   },
   "ui/milo.tsx": {
-   "sha256": "fe9e7887a921841efb135bbd62d7611338fe1f441d680031febb47e28f05d67c",
-   "size": 16029
+   "sha256": "edbc96f21774f00b7f51fff691b0aeb8d076558c3af6a293d6eacdd7e99562d8",
+   "size": 29947
   },
   "ui/panels.tsx": {
    "sha256": "0f15b07f5ed3e5ad39650045e5849a2579b0f54259784d4ef94df637a56ecc33",
@@ -285,12 +285,12 @@
    "size": 16743
   },
   "web/app.css": {
-   "sha256": "768fd6a641acbf1ab044a734351c041630dede4c43fb8df9bc6fd9a65b4da728",
-   "size": 63906
+   "sha256": "de84522194fd01a66ee82c0ac163f3c8077bee67dff3428f96d43fa2667faa97",
+   "size": 64098
   },
   "web/app.js": {
-   "sha256": "8ae3cb92c8a8704b8502a0be18c27c690b973d4921c73a6bb1bb128a9d6190e2",
-   "size": 611481
+   "sha256": "73ad6fe2879d12b0d9dc6352d4a1de39803d901739160fe50b2c030e9a3f7da3",
+   "size": 624659
   },
   "web/icon.svg": {
    "sha256": "565f170402e6bd608cfa9fb9712e7df88d8cb2163ede94e957d25a5c176e0c7d",
@@ -301,5 +301,5 @@
    "size": 387
   }
  },
- "ref": "a7d60ac1fef32ccd03bc1716612e394b291dbc6a"
+ "ref": "3f6817f7a75243414ec6dcce6c536c94cb6b1dd6"
 }
