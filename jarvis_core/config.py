@@ -109,6 +109,8 @@ DEFAULTS = {
     "milo_legacy_auto_route": False,  # ancien choix automatique par mots-clés : secondaire, désactivé par défaut
     "milo_routing": {},            # répartition manuelle par type de tâche (optionnel), ex. {"code": ["qwen", "anthropic"]}
     "milo_strengths": {},          # fiches points forts/faiblesses modifiées par l'utilisateur (notes 0-10 par type de tâche, voir milo.py)
+    "milo_ai_pages": [],           # pages IA ajoutées par l'utilisateur (nom + adresse https ; aucun mot de passe, jamais)
+    "milo_agents": [],             # agents planifiés de Milo (nom, horaire, action préparée, journal)
     "milo_prices": {},             # niveaux/prix approximatifs par fournisseur (voir milo.py)
     "milo_budget_project_usd": 5.0,     # plafond par projet (0 = pas de plafond)
     "milo_budget_provider_usd": {},     # plafonds par fournisseur, ex. {"anthropic": 2.0}

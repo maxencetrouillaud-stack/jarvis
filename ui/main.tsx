@@ -136,7 +136,7 @@ function App() {
         {view === "browser" && <div className="view"><BrowserView toast={push} active openUrl={openUrl} goSettings={() => setView("settings")}
           askJarvis={(t, tab) => askJarvis(t, "page", tab)} /></div>}
         {view === "images" && <div className="view"><ImagesView toast={push} active goModels={() => setView((state.settings as any).image_provider === "gemini" ? "models" : "settings")} askJarvis={(t) => askJarvis(t)} /></div>}
-        {view === "milo" && <div className="view scroll"><MiloView toast={push} active /></div>}
+        {view === "milo" && <div className="view scroll"><MiloView toast={push} active openUrl={goUrl} /></div>}
         {view === "projects" && <div className="view scroll"><ProjectsView toast={push} active openConv={goConv} openUrl={goUrl}
           openArtifact={goArtifact} /></div>}
         {view === "kb" && <div className="view scroll"><KnowledgeView {...common} focusDoc={focusDoc} openTab={kbTab}

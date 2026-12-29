@@ -76,12 +76,53 @@ Une répartition manuelle reste possible (`milo_routing`).
 n'utilise que votre modèle Ollama local (illimité), Gemini Helium (palier
 gratuit) et les modèles Qwen du quota gratuit (`qwen-flash`, `qwen-turbo`) —
 code → Qwen gratuit sinon local, images/graphismes/longs documents → Gemini
-Helium, architecture/revue → local puis Helium. Claude et ChatGPT sont en
-pause : jamais appelés, aucune escalade vers un modèle payant, budget 0 et
+Helium, architecture/revue → local puis Helium. Claude et ChatGPT ne sont
+jamais appelés par API en mode gratuit (ils peuvent travailler via leur
+page IA, en envoi manuel, voir ci-dessous), aucune escalade vers un modèle payant, budget 0 et
 estimation affichée à 0. Si un agent gratuit échoue (quota épuisé, clé
 absente), Milo replie proprement sur le suivant, le local en dernier, avec un
 message clair dans la vue projet. Décochez « Mode gratuit » dans les réglages
 quand vous aurez des crédits API : le routage complet précédent reprend.
+
+**Pages IA semi-automatiques** (Navigateur › bouton **Pages IA**) : une page
+ouverte pour chaque IA — Claude, ChatGPT, Gemini, Qwen, et d'autres ajoutables
+(nom + adresse https, réglage `milo_ai_pages`). Connectez-vous une fois à
+chaque compte dans sa page : la session reste dans le profil persistant du
+navigateur de Milo, sur votre PC. Milo ne voit ni ne stocke aucun mot de
+passe, et n'envoie jamais rien tout seul dans vos comptes : pour une tâche en
+canal « Page IA », il prépare le prompt exact (« Préparer l'envoi », « Copier
+le prompt »), vous décidez d'envoyer et vous envoyez vous-même, puis vous
+rapportez le résultat (« Va chercher le résultat » rouvre la page, « Coller le
+résultat » ou import de fichier) et Milo assemble le résultat final à droite.
+États clairs par tâche : à envoyer / envoyée, en attente du résultat /
+résultat reçu. Choix par tâche entre API et page IA quand les deux existent ;
+en mode gratuit, les pages Claude et ChatGPT peuvent prendre l'architecture et
+la revue sans crédits API, puisque c'est vous qui envoyez.
+
+**Importer un projet commencé** (panneau **Projet Milo**) : un projet Claude
+commencé et plus assez de tokens Claude pour le finir ? Apportez-le à Milo —
+coller le code/texte d'un artefact, importer un fichier ou un ZIP local, ou
+partir d'un dépôt GitHub (`https://github.com/compte/depot` ; dépôt privé :
+téléchargez le ZIP depuis GitHub et importez le fichier). Milo analyse
+localement ce qui existe (fichiers, points d'entrée, TODO/FIXME), résume
+l'état du projet en français simple (`ETAT-DU-PROJET.md`, fichiers rangés dans
+`import/`), propose les prochaines tâches réparties selon les points forts
+(API gratuites ou pages IA), et assemble le résultat final à droite. Si le
+projet importé contient déjà un site, son état de départ s'ouvre à droite tout
+de suite. Aucune lecture automatique du compte Claude : c'est vous qui
+apportez le projet.
+
+**Agents planifiés** (panneau **Projet Milo**, section « Agents planifiés ») :
+comme des tâches planifiées — nom, horaire/fréquence (tous les jours, toutes
+les semaines, toutes les X minutes, ou seulement au clic), action préparée,
+journal des exécutions, pause et suppression (`milo_agents` dans les
+réglages). Milo peut tout seul, à l'heure prévue : ouvrir une page dans son
+navigateur, préparer un prompt, lancer un projet Milo, ou vous rappeler
+quelque chose. Pour un compte ou un jeu — par exemple ouvrir vos packs —
+Milo prépare, ouvre la bonne page et **vous demande de confirmer** avant
+l'action irréversible : c'est vous qui cliquez, Milo ne dépense aucune
+monnaie du jeu et ne clique jamais à votre place. Si le jeu interdit
+l'automatisation, respectez ses règles.
 
 Coûts sous contrôle : estimation avant lancement, plafond par projet
 (`milo_budget_project_usd`, 5 $ par défaut) et par fournisseur
