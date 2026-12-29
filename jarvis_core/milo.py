@@ -23,7 +23,9 @@ Maxence, de transmettre un ordre à Milo sur son PC via un réseau privé type
 Tailscale. Le serveur distant est désactivé par défaut et lié à 127.0.0.1 par
 défaut : il n'est jamais exposé publiquement sans réglage explicite.
 """
+import base64
 import json
+import mimetypes
 import re
 import secrets
 import threading
@@ -443,8 +445,25 @@ class Milo:
                     f"# {t['title']}\n\n{t['result']}\n", encoding="utf-8")
         (ws / "resume.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    # ------------------------------------------------------------------ vue globale
+    # Tout ce que les IA produisent est regroupé dans l'espace du projet
+    # (milo_projects/<id>/) et relu ici en lecture seule pour l'interface :
+    # liste des projets, détail (plan, résultats, coûts), résumé et fichiers.
+    IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif"}
+    TEXT_EXTS = {".md", ".txt", ".html", ".htm", ".css", ".js", ".ts", ".tsx", ".py",
+                 ".json", ".csv", ".xml", ".svg", ".yml", ".yaml", ".toml", ".ini",
+                 ".bat", ".ps1", ".sh", ".sql", ".log"}
+
+    @staticmethod
+    def _safe_id(pid):
+        pid = str(pid or "")
+        return pid if re.fullmatch(r"[\w-]+", pid) else None
+
     def get(self, pid):
-        p = self._path(re.sub(r"[^\w-]", "", str(pid)))
+        pid = self._safe_id(pid)
+        if not pid:
+            return None
+        p = self._path(pid)
         if not p.is_file():
             return None
         try:
@@ -452,16 +471,136 @@ class Milo:
         except ValueError:
             return None
 
+    @staticmethod
+    def _progress(tasks):
+        tasks = tasks or []
+        done = sum(1 for t in tasks if str(t.get("status", "")).startswith("terminée"))
+        total = len(tasks)
+        return {"done": done, "total": total,
+                "percent": round(100 * done / total) if total else 0}
+
+    def _summary(self, d):
+        out = {k: d.get(k) for k in ("id", "idea", "status", "created", "updated",
+                                     "estimate_usd", "spent_usd", "source")}
+        out["progress"] = self._progress(d.get("tasks"))
+        return out
+
+    def _orphan(self, ws: Path):
+        """Projet présent sur le disque sans fichier JSON (ancien format) : on le
+        montre quand même, sans migration, à partir de son dossier."""
+        resume = ws / "resume.md"
+        idea = ws.name
+        if resume.is_file():
+            for line in resume.read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.startswith("# "):
+                    idea = line[2:].strip() or idea
+                    break
+        st = ws.stat()
+        return {"id": ws.name, "idea": idea, "status": "archivé (fichiers seuls)",
+                "created": st.st_ctime, "updated": st.st_mtime, "estimate_usd": 0.0,
+                "spent_usd": 0.0, "source": "disque", "tasks": [], "planner": ""}
+
     def list_projects(self):
-        out = []
-        for p in sorted(self.dir.glob("*.json"), key=lambda x: -x.stat().st_mtime):
+        """Tous les projets, du plus récent au plus ancien, avec avancement et coût."""
+        out, seen = [], set()
+        for p in self.dir.glob("*.json"):
+            if p.name == "journal.jsonl":
+                continue
             try:
                 d = json.loads(p.read_text(encoding="utf-8"))
-            except ValueError:
+            except (ValueError, OSError):
                 continue
-            out.append({k: d.get(k) for k in ("id", "idea", "status", "created", "updated",
-                                               "estimate_usd", "spent_usd", "source")})
-        return out[:50]
+            if not isinstance(d, dict) or not d.get("id"):
+                continue
+            seen.add(d["id"])
+            out.append(self._summary(d))
+        for ws in self.dir.iterdir():
+            if ws.is_dir() and ws.name not in seen and self._safe_id(ws.name):
+                out.append(self._summary(self._orphan(ws)))
+        out.sort(key=lambda d: -(d.get("updated") or d.get("created") or 0))
+        return out
+
+    def _workspace(self, pid):
+        pid = self._safe_id(pid)
+        return (self.dir / pid) if pid else None
+
+    def project_files(self, pid):
+        """Fichiers regroupés dans l'espace du projet (résumé d'abord)."""
+        ws = self._workspace(pid)
+        if not ws or not ws.is_dir():
+            return []
+        root = ws.resolve()
+        files = []
+        for p in sorted(ws.rglob("*")):
+            if not p.is_file() or p.is_symlink():
+                continue
+            try:
+                rel = p.resolve().relative_to(root)
+            except ValueError:
+                continue  # lien ou chemin qui sort du dossier projet : ignoré
+            if len(rel.parts) > 4:
+                continue
+            ext = p.suffix.lower()
+            kind = "image" if ext in self.IMAGE_EXTS else "texte" if ext in self.TEXT_EXTS else "fichier"
+            st = p.stat()
+            files.append({"name": p.name, "path": rel.as_posix(), "kind": kind,
+                          "bytes": st.st_size, "modified": st.st_mtime})
+            if len(files) >= 300:
+                break
+        files.sort(key=lambda f: (f["path"] != "resume.md", f["kind"] != "image", f["path"]))
+        return files
+
+    def project_detail(self, pid):
+        """Détail complet pour la vue globale : plan, résultats, résumé, fichiers."""
+        project = self.get(pid)
+        if not project:
+            ws = self._workspace(pid)
+            if not ws or not ws.is_dir():
+                return None
+            project = self._orphan(ws)
+        detail = dict(project)
+        detail["progress"] = self._progress(project.get("tasks"))
+        detail["files"] = self.project_files(project["id"])
+        resume = self._workspace(project["id"]) / "resume.md"
+        detail["resume"] = (resume.read_text(encoding="utf-8", errors="replace")[:50000]
+                            if resume.is_file() else "")
+        return detail
+
+    def project_file(self, pid, relpath):
+        """Aperçu en lecture seule d'un fichier du projet, chemin strictement protégé.
+
+        Renvoie {name, path, kind, bytes, content} pour le texte,
+        {…, data_url} pour une image, ou les seules métadonnées sinon.
+        Lève ValueError si le chemin tente de sortir du dossier du projet.
+        """
+        ws = self._workspace(pid)
+        if not ws:
+            raise ValueError("Projet Milo introuvable.")
+        rel = str(relpath or "").replace("\\", "/").strip("/")
+        if not rel or ".." in rel.split("/"):
+            raise ValueError("Chemin de fichier refusé.")
+        root = ws.resolve()
+        target = (root / rel).resolve()
+        if root not in target.parents or not target.is_file():
+            raise ValueError("Fichier introuvable dans ce projet.")
+        ext = target.suffix.lower()
+        size = target.stat().st_size
+        out = {"name": target.name, "path": target.relative_to(root).as_posix(),
+               "bytes": size, "kind": "fichier"}
+        if ext in self.IMAGE_EXTS:
+            out["kind"] = "image"
+            if size <= 8 * 1024 * 1024:
+                mime = mimetypes.guess_type(target.name)[0] or "image/png"
+                out["data_url"] = (f"data:{mime};base64,"
+                                   + base64.b64encode(target.read_bytes()).decode("ascii"))
+            else:
+                out["note"] = "Image trop lourde pour l'aperçu intégré."
+        elif ext in self.TEXT_EXTS:
+            out["kind"] = "texte"
+            out["content"] = target.read_text(encoding="utf-8", errors="replace")[:200000]
+        else:
+            out["note"] = "Aperçu non disponible pour ce type de fichier."
+        return out
 
     def create(self, idea, source="local", approve_expensive=False):
         plan = self.plan(idea)
