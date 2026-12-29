@@ -91,14 +91,35 @@ seule et limité au dossier du projet.
 
 **Aperçu vivant des sites** : quand une IA produit une page HTML complète
 (fichier `.html` du projet ou bloc ```html dans sa réponse), le détail du
-projet l'affiche dans un petit navigateur intégré, comme un artefact : barre
-d'adresse avec le nom du fichier, boutons Recharger, Plein écran et
-Télécharger, et le site fonctionne dedans (boutons, compteur…). La page est
+projet l'ouvre à droite de l'écran, dans un panneau latéral comme les
+artefacts Claude, pendant que le projet reste à gauche : un seul site à la
+fois (choix de version si plusieurs), onglets Aperçu / Code (code masqué par
+défaut), panneau redimensionnable, fermable et plein écran — plein écran
+automatique sur petit écran. Le site fonctionne dedans (boutons, compteur…). La page est
 aussi enregistrée comme vrai fichier dans l'espace du projet (`index.html`,
 puis `site-2.html`…), sans jamais écraser un fichier existant différent.
-Sécurité : le HTML généré tourne dans une iframe sandboxée
-(`sandbox="allow-scripts"` seulement, origine opaque) : aucun accès à
-l'interface Milo, à son jeton de session, à ses réglages ni à ses clés.
+Sécurité : le site est servi par une adresse signée `/sandbox/milo/…` avec
+sa propre politique de sécurité (scripts du site autorisés, aucune connexion
+réseau) et tourne dans une iframe sandboxée (`sandbox="allow-scripts"`
+seulement, origine opaque) : aucun accès à l'interface Milo, à son jeton de
+session, à ses réglages ni à ses clés.
+
+**Assemblage final** : Milo est le chef jusqu'au bout. Quand les tâches sont
+terminées, il récupère tout ce que les IA ont produit (code, images, textes,
+résultats) et fabrique **un seul résultat final** dans le dossier `resultat/`
+de l'espace projet : un site complet assemblé (`resultat/index.html`, textes
+intégrés, images incorporées et copiées dans `resultat/assets/`) ou, pour un
+projet texte, un document final (`resultat/resultat.md`, aussi affiché en
+page). C'est ce résultat final que le panneau de droite montre par défaut
+(« ★ Résultat final ») ; les morceaux des IA restent consultables dans le
+détail du projet et dans le choix de version du panneau. L'assemblage se fait
+en local, par règles, coût 0 ; un agent n'aide que si les morceaux ne forment
+pas un site complet (fragment HTML) — modèle local d'abord, puis en mode
+gratuit Gemini Helium / Qwen gratuit seulement, jamais Claude ni GPT en mode
+gratuit. Si l'assemblage échoue, Milo le dit clairement et montre le meilleur
+morceau à la place, sans rien perdre. Un projet terminé avant cette étape est
+assemblé automatiquement à sa première ouverture. Reprendre un projet dont
+les morceaux n'ont pas changé ne réassemble pas.
 
 **Milo apprend de l'historique** (sans fine-tuning) : chaque décision de routage est
 journalisée localement (`milo_projects/journal.jsonl` : type de tâche, difficulté,
@@ -201,8 +222,11 @@ plein écran, « Demander à Jarvis » sur la page ouverte.
   s'exécute) ; les images passent par un relais signé. Ne convient pas aux sites entièrement construits en JavaScript ni aux pages
   qui demandent une connexion.
 - **Mode Chromium** (Paramètres › Installer le moteur Chromium : `pip install playwright`, puis Microsoft Edge du PC est piloté ;
-  sinon Chromium est téléchargé) : vrai navigateur sans fenêtre, affiché en direct dans Jarvis, vos clics, défilements et frappes
-  lui sont transmis. Vous pouvez vous connecter vous-même à un site ; Jarvis ne saisit jamais de mot de passe.
+  sinon Chromium est téléchargé) : vrai navigateur sans fenêtre, affiché en direct dans Milo, vos clics, défilements et frappes
+  lui sont transmis. Vous pouvez vous connecter vous-même à un site ; Milo ne saisit jamais de mot de passe. L'état affiché est
+  honnête : « prêt et vérifié » seulement après un lancement réel réussi ; sinon « installé mais pas encore vérifié » ou l'erreur
+  exacte, avec un bouton **Tester le navigateur** (Réglages › Navigateur) qui ouvre une vraie page pour le prouver. Si Chromium ne
+  démarre pas, l'onglet bascule en mode lecture en le disant, jamais en silence.
 - **Agent web** : recherche, ouverture des pages dans des onglets « IA » visibles en temps réel, **citations vérifiées mot pour
   mot dans les pages**, comparaison (« confirmée » exige deux sources différentes, contradictions signalées), réponse avec les
   sources [W1]… Il respecte robots.txt, ne remplit aucun formulaire, ne se connecte nulle part, et ne télécharge rien sans votre

@@ -280,6 +280,8 @@ def handle(app, method, path, q, body):
             raise Bad(400, str(e)) from None
     if path == "/api/browser/install" and method == "POST":
         return br.start_install()
+    if path == "/api/browser/test" and method == "POST":
+        return br.test_chromium()
     m = re.match(r"^/api/browser/tabs/(t\d+)(/[\w-]+)?$", path)
     if m:
         tid, sub = m.group(1), m.group(2) or ""

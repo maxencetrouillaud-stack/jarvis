@@ -12,7 +12,7 @@ interface Tab {
 }
 interface BState {
   tabs: Tab[]; favorites: { id: number; url: string; title: string }[]; search_engine: string; web_search: boolean;
-  engines: { lecture: { available: boolean }; chromium: { available: boolean; reason: string; installed: boolean; channel: string } };
+  engines: { lecture: { available: boolean }; chromium: { available: boolean; reason: string; installed: boolean; channel: string; state: string; verified: boolean; channel_label: string } };
   install: { state: string; log: string[] };
 }
 const KEYS = new Set(["Enter", "Backspace", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Delete",
@@ -167,7 +167,7 @@ export function BrowserView({ toast, active, openUrl, askJarvis, goSettings }: {
         <button className={`icon-btn ${fav ? "on" : ""}`} aria-label={fav ? "Retirer des favoris" : "Ajouter aux favoris"} title={fav ? "Retirer des favoris" : "Ajouter aux favoris"} disabled={!tab || !/^https?:/.test(tab.url)} onClick={toggleFav}><Icon name="star" /></button>
         <div className="seg two small-seg" aria-label="Moteur d'affichage">
           <button className={tab?.engine !== "chromium" ? "on" : ""} disabled={!tab} onClick={() => call("/engine", { engine: "lecture" })} title="Page nettoyée, sans scripts">Lecture</button>
-          <button className={tab?.engine === "chromium" ? "on" : ""} disabled={!tab || !chromium?.available} title={chromium?.available ? `Vrai navigateur (${chromium.channel || "Chromium"})` : chromium?.reason}
+          <button className={tab?.engine === "chromium" ? "on" : ""} disabled={!tab || !chromium?.available} title={chromium?.state === "pret" ? `Vrai navigateur vérifié (${chromium.channel_label || "Chromium"})` : chromium?.available ? "Vrai navigateur (pas encore vérifié sur ce PC)" : chromium?.reason}
             onClick={() => call("/engine", { engine: "chromium" })}>Chromium</button>
         </div>
         <button className="icon-btn" aria-label="Demander à Milo sur cette page" title="Demander à Milo à propos de cette page" disabled={!tab || tab.kind === "accueil"}
@@ -257,9 +257,13 @@ function Home({ st, go, goSettings }: { st: BState | null; go: (u: string) => vo
       <h2>Navigateur de Milo</h2>
       <p className="muted">Tapez une adresse ou une recherche. Les pages ouvertes par l'agent de Milo apparaissent en onglets marqués « IA ».</p>
       {!st?.web_search && <div className="notice info slim"><Icon name="search" size={15} /><span>Recherche web générale : ajoutez une clé Brave Search (offre gratuite) dans Connaissances › Chercheur. Sans clé, les recherches en mode lecture se limitent à Wikipédia et aux sources scientifiques.</span></div>}
-      {ch && !ch.available && <div className="notice info slim"><Icon name="bolt" size={15} />
-        <span>Moteur Chromium indisponible : {ch.reason}. Le mode lecture fonctionne sans installation.</span>
-        <button className="btn" onClick={goSettings}>Installer</button></div>}
+      {ch && ch.state !== "pret" && <div className="notice info slim"><Icon name="bolt" size={15} />
+        <span>{ch.state === "a_verifier" ? "Le navigateur internet est installé mais pas encore vérifié sur ce PC : tapez une adresse, ou testez-le dans les Réglages."
+          : ch.state === "erreur" ? `Le navigateur Chromium n'a pas démarré : ${ch.reason}`
+          : `Moteur Chromium indisponible : ${ch.reason}. Le mode lecture fonctionne sans installation.`}</span>
+        <button className="btn" onClick={goSettings}>{ch.installed ? "Tester" : "Installer"}</button></div>}
+      {ch?.state === "pret" && <div className="notice info slim"><Icon name="globe" size={15} />
+        <span>Navigateur internet prêt et vérifié{ch.channel_label ? ` (${ch.channel_label})` : ""} : tapez une adresse pour ouvrir une vraie page.</span></div>}
       {(st?.favorites || []).length > 0 && <div className="favgrid">{st!.favorites.map((f) => (
         <button key={f.id} onClick={() => go(f.url)} title={f.url}><b>{f.title}</b><i>{f.url.replace(/^https?:\/\//, "").split("/")[0]}</i></button>))}</div>}
     </div>

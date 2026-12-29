@@ -340,13 +340,175 @@ class MiloHtmlPreviewTest(MiloTest):
             self.assertNotRegex(src, r"sandbox[=:]\"[^\"]*allow-same-origin")
         ui = (root / "ui/milo.tsx").read_text(encoding="utf-8")
         self.assertIn('sandbox="allow-scripts"', ui)
-        self.assertIn("srcDoc={site.content}", ui)
+        # Jamais de srcdoc : il hérite de la CSP stricte de la page Milo
+        # (script-src 'self') et bloque les scripts inline du site.
+        self.assertNotIn("srcDoc", ui)
+        self.assertIn("src={site.url}", ui)
+        # Panneau latéral droit façon Claude : un site, onglets Aperçu/Code.
+        self.assertIn("milo-side", ui)
+        self.assertIn(">Code<", ui)
         # Le HTML généré ne reçoit ni le jeton de session ni l'accès à l'API Milo.
-        self.assertNotIn("X-Milo-Token", ui.split("HtmlPreview")[1].split("Projet Milo")[0])
+        self.assertNotIn("X-Milo-Token", ui.split("SitePanel")[1].split("Projet Milo")[0])
+
+    def test_counter_site_served_with_inline_scripts_allowed(self):
+        # Régression 0.8.5 : le compteur s'affichait mais +1 ne faisait rien,
+        # car le srcdoc héritait de la CSP de la page Milo. Le site doit être
+        # servi par /sandbox/milo/… avec script-src 'unsafe-inline'.
+        from jarvis_core.server import App, serve
+        app = App(Path(self.tmp.name), {})
+        try:
+            project = app.milo.create("Un compteur de clics")
+            project["tasks"][0]["result"] = f"```html\n{COMPTEUR}\n```"
+            project["tasks"][0]["status"] = "terminée"
+            app.milo._save(project)
+            httpd = serve(app, 0)
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{httpd.server_address[1]}"
+            op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+            def call(path, headers=None):
+                req = urllib.request.Request(base + path, headers=headers or {})
+                try:
+                    with op.open(req, timeout=20) as r:
+                        return r.status, r.headers, r.read()
+                except urllib.error.HTTPError as e:
+                    return e.code, e.headers, e.read()
+
+            # La page Milo garde sa CSP stricte (pas d'inline pour elle-même).
+            st, hd, _ = call("/")
+            self.assertEqual(st, 200)
+            self.assertNotIn("script-src 'unsafe-inline'", hd["Content-Security-Policy"])
+            # Le détail du projet donne une adresse signée pour le site.
+            st, _, raw = call(f"/api/milo/projects/{project['id']}",
+                              {"X-Milo-Token": app.token})
+            self.assertEqual(st, 200)
+            url = json.loads(raw)["html_previews"][0]["url"]
+            self.assertTrue(url.startswith("/sandbox/milo/"))
+            # Le site servi peut exécuter ses scripts inline (bouton +1),
+            # sans réseau ni accès à l'origine de Milo.
+            st, hd, body = call(url)
+            self.assertEqual(st, 200)
+            csp = hd["Content-Security-Policy"]
+            self.assertIn("script-src 'unsafe-inline'", csp)
+            self.assertIn("sandbox allow-scripts", csp)
+            self.assertIn("connect-src 'none'", csp)
+            self.assertNotIn("allow-same-origin", csp)
+            self.assertIn(b"+1", body)
+            self.assertEqual(call(url.replace("s=", "s=x"))[0], 403)
+            httpd.shutdown()
+            httpd.server_close()
+        finally:
+            app.close()
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MiloAssemblyTest(MiloTest):
+    """Assemblage final : Milo récupère les morceaux des IA et fabrique UN
+    résultat unique (resultat/), montré par défaut à droite."""
+
+    def _project_with_pieces(self):
+        project = self.milo.create("Un site compteur avec un texte et un visuel")
+        by_type = {}
+        for t in project["tasks"]:
+            by_type.setdefault(t["type"], t)
+        code = by_type.get("code") or project["tasks"][0]
+        code["type"] = "code"
+        code["result"] = f"```html\n{COMPTEUR}\n```"
+        code["status"] = "terminée"
+        others = [t for t in project["tasks"] if t["id"] != code["id"]]
+        texte = others[0]
+        texte["type"] = "writing"
+        texte["title"] = "Texte de présentation"
+        texte["result"] = ("Bienvenue sur le compteur de Maxence.\n\n"
+                           "Cliquez sur le bouton pour ajouter un point à chaque fois.")
+        texte["status"] = "terminée"
+        for t in others[1:]:
+            t["status"] = "terminée"
+            t["result"] = "Revue : tout est cohérent, aucun point bloquant à signaler ici."
+        self.milo._save(project)
+        ws = self.milo.dir / project["id"]
+        (ws / "visuel.png").write_bytes(b"\x89PNG\r\n\x1a\nfaux-visuel")
+        return project
+
+    def test_code_image_text_assembled_into_one_final_shown_first(self):
+        project = self._project_with_pieces()
+        done = self.milo.run(project["id"])  # tâches déjà terminées : assemblage seul
+        self.assertEqual(done["status"], "terminé")
+        final = done["final"]
+        self.assertEqual(final["status"], "assemblé")
+        self.assertEqual(final["kind"], "site")
+        self.assertEqual(final["path"], "resultat/index.html")
+        self.assertEqual(final["cost_usd"], 0.0)
+        ws = self.milo.dir / project["id"]
+        page = (ws / "resultat" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("+1", page)                       # le code du compteur
+        self.assertIn("Bienvenue sur le compteur", page)  # le texte intégré
+        self.assertIn("data:image/png;base64,", page)    # l'image incorporée
+        self.assertTrue((ws / "resultat" / "assets" / "visuel.png").is_file())
+        self.assertTrue((ws / "resultat" / "LISEZ-MOI.md").is_file())
+        # Le panneau de droite montre le résultat final par défaut (en premier),
+        # les morceaux restent consultables ensuite.
+        detail = self.milo.project_detail(project["id"])
+        self.assertTrue(detail["html_previews"][0]["final"])
+        self.assertEqual(detail["html_previews"][0]["name"], "resultat/index.html")
+        self.assertIn("Bienvenue", detail["html_previews"][0]["content"])
+        self.assertGreater(len(detail["html_previews"]), 1)
+        self.assertIn("Résultat final assemblé", detail["final"]["message"])
+        # Reprise : morceaux inchangés, aucun nouvel appel, même résultat.
+        calls = len(self.brain.calls)
+        again = self.milo.run(project["id"])
+        self.assertEqual(len(self.brain.calls), calls)
+        self.assertEqual(again["final"]["signature"], final["signature"])
+
+    def test_document_project_assembled(self):
+        project = self.milo.create("Un guide de démarrage")
+        for t in project["tasks"]:
+            t["status"] = "terminée"
+            t["result"] = f"Contenu détaillé de la tâche {t['title']}, prêt à lire."
+        self.milo._save(project)
+        done = self.milo.run(project["id"])
+        self.assertEqual(done["final"]["kind"], "document")
+        ws = self.milo.dir / project["id"]
+        doc = (ws / "resultat" / "resultat.md").read_text(encoding="utf-8")
+        for t in project["tasks"]:
+            self.assertIn(t["title"], doc)
+        detail = self.milo.project_detail(project["id"])
+        self.assertTrue(detail["html_previews"][0]["final"])
+
+    def test_assembly_failure_falls_back_to_best_piece(self):
+        project = self._project_with_pieces()
+        original = Milo._build_final
+
+        def boom(self_, project_, complete=None):
+            raise RuntimeError("assemblage cassé exprès")
+        Milo._build_final = boom
+        try:
+            done = self.milo.run(project["id"])
+        finally:
+            Milo._build_final = original
+        self.assertEqual(done["final"]["status"], "repli")
+        self.assertIn("assemblage complet a échoué", done["final"]["message"])
+        self.assertIn("meilleur morceau", done["final"]["message"])
+        ws = self.milo.dir / project["id"]
+        self.assertIn("+1", (ws / "resultat" / "index.html").read_text(encoding="utf-8"))
+        # Rien n'est perdu : les morceaux des IA sont toujours là.
+        self.assertTrue(all(t["result"] for t in done["tasks"]))
+        detail = self.milo.project_detail(project["id"])
+        self.assertTrue(detail["html_previews"][0]["final"])
+
+    def test_old_finished_project_assembled_on_open(self):
+        # Projet terminé avant l'assemblage (compteur) : à l'ouverture du
+        # détail, Milo assemble et le résultat final passe devant.
+        project = self._project_with_pieces()
+        project["status"] = "terminé"
+        self.milo._save(project)
+        self.assertNotIn("final", self.milo.get(project["id"]))
+        detail = self.milo.project_detail(project["id"])
+        self.assertEqual(detail["final"]["status"], "assemblé")
+        self.assertTrue(detail["html_previews"][0]["final"])
 
 
 class MiloLearningTest(MiloTest):
@@ -452,6 +614,19 @@ class MiloFreeModeTest(unittest.TestCase):
         done = self.milo.run(project["id"])
         self.assertEqual(done["status"], "terminé")
         self.assertFalse(any(c.startswith(("anthropic:", "openai:")) for c in self.brain.calls))
+
+    def test_assembly_free_cost_zero_never_paid(self):
+        project = self.milo.create("Crée une application de suivi")
+        done = self.milo.run(project["id"])
+        self.assertEqual(done["status"], "terminé")
+        self.assertEqual(done["final"]["status"], "assemblé")
+        self.assertEqual(done["final"]["cost_usd"], 0.0)
+        self.assertEqual(done["spent_usd"], 0.0)
+        self.assertFalse(any(c.startswith(("anthropic:", "openai:")) for c in self.brain.calls))
+        ws = self.milo.dir / project["id"]
+        self.assertTrue((ws / "resultat" / "index.html").is_file())
+        detail = self.milo.project_detail(project["id"])
+        self.assertTrue(detail["html_previews"][0]["final"])
 
     def test_disabling_restores_full_routing(self):
         self.settings.update({"milo_free_mode": False})

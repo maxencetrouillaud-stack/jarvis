@@ -17,6 +17,7 @@ class Bad(Exception):
 def handle(app, method, path, q, body):
     """Renvoie un objet JSON, ou None si la route n'existe pas. `body` est une fonction."""
     milo = app.milo
+    sign = getattr(getattr(app, "ws", None), "sign", None)
     if path == "/api/milo/plan" and method == "POST":
         try:
             return milo.plan(str(body().get("idea") or ""))
@@ -33,14 +34,14 @@ def handle(app, method, path, q, body):
             raise Bad(400, str(e)) from None
         if b.get("launch", True):
             milo.run_async(project["id"])
-        return milo.project_detail(project["id"])
+        return milo.project_detail(project["id"], sign=sign)
     # Vue globale, lecture seule : aperçu d'un fichier regroupé dans le projet
     # (réponse d'une IA, image Gemini, artefact…). Le chemin est protégé côté
     # moteur : impossible de sortir du dossier du projet.
     m = re.match(r"^/api/milo/projects/([\w-]+)/files/(.+)$", path)
     if m and method == "GET":
         try:
-            return milo.project_file(m.group(1), unquote(m.group(2)))
+            return milo.project_file(m.group(1), unquote(m.group(2)), sign=sign)
         except ValueError as e:
             raise Bad(404, str(e)) from None
     m = re.match(r"^/api/milo/projects/([\w-]+)(/run)?$", path)
@@ -51,9 +52,9 @@ def handle(app, method, path, q, body):
                 raise Bad(404, "Projet Milo introuvable.")
             b = body()
             milo.run_async(project["id"], approve_expensive=b.get("approve_expensive"))
-            return milo.project_detail(project["id"])
+            return milo.project_detail(project["id"], sign=sign)
         if method == "GET":
-            detail = milo.project_detail(m.group(1))
+            detail = milo.project_detail(m.group(1), sign=sign)
             if not detail:
                 raise Bad(404, "Projet Milo introuvable.")
             return detail
@@ -64,7 +65,7 @@ def handle(app, method, path, q, body):
         b = body()
         try:
             milo.feedback(m.group(1), str(b.get("task_id") or ""), str(b.get("rating") or ""))
-            return milo.project_detail(m.group(1))
+            return milo.project_detail(m.group(1), sign=sign)
         except ValueError as e:
             raise Bad(400, str(e)) from None
     if path == "/api/milo/remote" and method == "GET":

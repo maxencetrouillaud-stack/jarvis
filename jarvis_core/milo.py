@@ -25,6 +25,7 @@ défaut : il n'est jamais exposé publiquement sans réglage explicite.
 """
 import base64
 import hashlib
+import html as _html
 import json
 import mimetypes
 import re
@@ -507,6 +508,9 @@ class Milo:
         lines = [f"# {project['idea']}", "",
                  f"État : {project['status']} · coût estimé {project['estimate_usd']:.4f} $ · "
                  f"coût réel journalisé {project.get('spent_usd', 0):.4f} $", ""]
+        final = project.get("final") or {}
+        if final.get("message"):
+            lines += [f"**Résultat final : {final['message']}**", ""]
         for t in project["tasks"]:
             lines.append(f"- [{t['status']}] {t['title']} — {t['provider']}:{t['model']} "
                          f"({t['difficulty']}, niveau {t['tier']})")
@@ -524,6 +528,247 @@ class Milo:
                 preferred = "index.html" if site_no == 1 else f"site-{site_no}.html"
                 self._write_html_file(ws, preferred, doc)
         (ws / "resume.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    # ------------------------------------------------------------------ assemblage final
+    # Vision de Maxence : Milo est le chef. Il envoie le travail aux autres IA,
+    # récupère tout ce qu'elles produisent (code, images, textes), rassemble
+    # tout dans Milo et fabrique UN résultat final unique, montré à droite de
+    # l'écran. Maxence n'a pas à aller chercher les morceaux dans chaque IA :
+    # ils restent consultables dans le détail, mais le panneau de droite
+    # affiche par défaut le résultat final assemblé (dossier resultat/).
+    # Assemblage local d'abord (règles, coût 0) ; un agent n'aide que si les
+    # morceaux ne forment pas un site complet (fragment HTML) : modèle local,
+    # puis, en mode gratuit seulement, Gemini Helium / Qwen gratuit. Jamais
+    # Claude ni GPT pour assembler en mode gratuit.
+    _HTML_PRIORITY = {"code": 50, "design": 40, "general": 30, "writing": 20,
+                      "architecture": 10, "review": 5}
+    _TEXT_INTO_SITE = ("writing", "research", "longdoc", "general")
+
+    @staticmethod
+    def _done_tasks(project):
+        return [t for t in project.get("tasks") or []
+                if str(t.get("status", "")).startswith("terminée") and (t.get("result") or "").strip()]
+
+    @staticmethod
+    def _piece_text(task):
+        """Texte d'un morceau, sans ses pages HTML complètes ni ses blocs de code HTML."""
+        text = _HTML_FENCE.sub("", task.get("result") or "")
+        for doc in extract_html_documents(task.get("result") or ""):
+            text = text.replace(doc, "")
+        return text.strip()
+
+    def _assembly_signature(self, project):
+        h = hashlib.sha256()
+        for t in self._done_tasks(project):
+            h.update(t["id"].encode()); h.update((t.get("result") or "").encode("utf-8"))
+        for f in self.project_files(project["id"]):
+            if f["kind"] == "image" and not f["path"].startswith("resultat/"):
+                h.update(f"{f['path']}:{f['bytes']}".encode())
+        return h.hexdigest()
+
+    def _html_candidates(self, project):
+        out = []
+        for t in self._done_tasks(project):
+            for doc in extract_html_documents(t.get("result") or ""):
+                score = self._HTML_PRIORITY.get(t["type"], 15) + min(len(doc), 20000) / 20000
+                out.append((score, t, doc))
+        return sorted(out, key=lambda c: -c[0])
+
+    def _assembly_agent_html(self, project, fragments, complete):
+        """Fragment(s) HTML sans page complète : un agent aide à assembler.
+        Local d'abord ; en mode gratuit, Helium/Qwen gratuit ensuite (coût 0).
+        Hors mode gratuit, local seulement : pas de dépense surprise."""
+        if not complete or not fragments:
+            return "", ""
+        avail = {}
+        for ref in self.brain.available():
+            pid, model = ref.split(":", 1)
+            avail.setdefault(pid, []).append(model)
+        if self.free_mode():
+            avail = {pid: free_models(pid, ms) for pid, ms in avail.items()}
+            order = ["ollama", "gemini", "qwen"]
+        else:
+            order = ["ollama"]
+        prompt = (f"Projet : {project['idea'][:500]}\nAssemble ces morceaux HTML en UNE page "
+                  "HTML complète et fonctionnelle (<!doctype html>…</html>), CSS et JavaScript "
+                  "intégrés, sans aucune ressource réseau. Réponds uniquement par le code HTML.\n\n"
+                  + "\n\n".join(fragments)[:12000])
+        for pid in order:
+            for model in avail.get(pid, [])[:1]:
+                try:
+                    out = complete(f"{pid}:{model}",
+                                   "Tu assembles des morceaux en un résultat final complet.",
+                                   [{"role": "user", "content": prompt}], max_tokens=8000)
+                    text = out[0] if isinstance(out, tuple) else out
+                    docs = extract_html_documents(text or "")
+                    if docs:
+                        return docs[0], f"{pid}:{model}"
+                except Exception:
+                    continue
+        return "", ""
+
+    def _build_final(self, project, complete=None):
+        """Fabrique le résultat final unique dans resultat/. Lève si impossible."""
+        done = self._done_tasks(project)
+        if not done:
+            raise ValueError("aucune tâche terminée à assembler")
+        ws = self._workspace(project["id"])
+        out = ws / "resultat"
+        out.mkdir(exist_ok=True)
+        # Images du projet : copiées dans resultat/assets/ et incorporées en
+        # data: dans la page finale (l'aperçu sandboxé n'a aucun accès réseau,
+        # img-src data: seulement : un lien relatif ne s'afficherait pas).
+        images = []
+        for f in self.project_files(project["id"]):
+            if f["kind"] != "image" or f["path"].startswith("resultat/"):
+                continue
+            data = (ws / f["path"]).read_bytes()
+            assets = out / "assets"
+            assets.mkdir(exist_ok=True)
+            (assets / f["name"]).write_bytes(data)
+            uri = ""
+            if len(data) <= 8 * 1024 * 1024:
+                mime = mimetypes.guess_type(f["name"])[0] or "image/png"
+                uri = f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
+            images.append({"name": f["name"], "path": f"assets/{f['name']}", "uri": uri})
+        candidates = self._html_candidates(project)
+        assembled_by = "Milo, en local (règles, sans token)"
+        missing = [t["title"] for t in project.get("tasks") or []
+                   if not str(t.get("status", "")).startswith("terminée")]
+        if not candidates:
+            fragments = [m.strip() for t in done
+                         for m in _HTML_FENCE.findall(t.get("result") or "")
+                         if "</html" not in m.lower() and "<" in m]
+            doc, who = self._assembly_agent_html(project, fragments, complete)
+            if doc:
+                candidates = [(1, done[0], doc)]
+                assembled_by = f"Milo avec l'aide de {who} (coût 0)"
+            elif fragments:
+                body = "\n".join(fragments)
+                doc = ("<!DOCTYPE html>\n<html lang=\"fr\"><head><meta charset=\"utf-8\">"
+                       f"<title>{_html.escape(project['idea'][:80])}</title></head>"
+                       f"<body>\n{body}\n</body></html>")
+                candidates = [(1, done[0], doc)]
+        if candidates:
+            _, base_task, page = candidates[0]
+            extras = []
+            for t in done:
+                if t["id"] == base_task["id"] or t["type"] not in self._TEXT_INTO_SITE:
+                    continue
+                text = self._piece_text(t)
+                if len(text) >= 40:
+                    paras = "".join(f"<p>{_html.escape(p.strip())}</p>"
+                                    for p in re.split(r"\n\s*\n", text) if p.strip())
+                    extras.append(f"<section><h2>{_html.escape(t['title'])}</h2>{paras}</section>")
+            for img in images:
+                if img["uri"]:
+                    extras.append(f"<section><h2>{_html.escape(img['name'])}</h2>"
+                                  f"<img src=\"{img['uri']}\" alt=\"{_html.escape(img['name'])}\" "
+                                  "style=\"max-width:100%\"></section>")
+            if extras:
+                block = ("\n<!-- Assemblé par Milo : morceaux des autres IA intégrés au résultat final -->\n"
+                         + "\n".join(extras) + "\n")
+                page = (re.sub(r"</body\s*>", block + "</body>", page, count=1, flags=re.I)
+                        if re.search(r"</body\s*>", page, re.I) else page + block)
+            (out / "index.html").write_text(page, encoding="utf-8")
+            kind, path = "site", "resultat/index.html"
+        else:
+            lines = [f"# {project['idea']}", "",
+                     "Résultat final assemblé par Milo à partir des morceaux des IA.", ""]
+            sections = []
+            for t in done:
+                lines += [f"## {t['title']}", "", (t.get("result") or "").strip(), ""]
+                sections.append(
+                    f"<section><h2>{_html.escape(t['title'])}</h2>"
+                    f"<div style=\"white-space:pre-wrap\">{_html.escape((t.get('result') or '').strip())}</div></section>")
+            for img in images:
+                lines += [f"![{img['name']}]({img['path']})", ""]
+                if img["uri"]:
+                    sections.append(f"<section><h2>{_html.escape(img['name'])}</h2>"
+                                    f"<img src=\"{img['uri']}\" alt=\"{_html.escape(img['name'])}\" "
+                                    "style=\"max-width:100%\"></section>")
+            (out / "resultat.md").write_text("\n".join(lines), encoding="utf-8")
+            page = ("<!DOCTYPE html>\n<html lang=\"fr\"><head><meta charset=\"utf-8\">"
+                    f"<title>{_html.escape(project['idea'][:80])}</title>"
+                    "<style>body{font-family:system-ui,sans-serif;max-width:820px;margin:2rem auto;"
+                    "padding:0 1rem;line-height:1.55}section{margin:2rem 0}</style></head><body>"
+                    f"<h1>{_html.escape(project['idea'])}</h1>"
+                    "<p><em>Résultat final assemblé par Milo.</em></p>"
+                    + "\n".join(sections) + "</body></html>")
+            (out / "index.html").write_text(page, encoding="utf-8")
+            kind, path = "document", "resultat/resultat.md"
+        sources = [t["id"] for t in done]
+        (out / "LISEZ-MOI.md").write_text(
+            f"# Résultat final — {project['idea']}\n\n"
+            f"Assemblé par {assembled_by}, à partir de {len(done)} morceau(x) des IA "
+            f"({', '.join(sources)}). Le fichier à ouvrir est `index.html`"
+            + (" (document : `resultat.md`).\n" if kind == "document" else ".\n")
+            + "Les morceaux d'origine restent dans le dossier du projet et dans le détail Milo.\n"
+            + (f"\nAttention, projet incomplet : il manque {', '.join(missing)}.\n" if missing else ""),
+            encoding="utf-8")
+        status = "assemblé (partiel)" if missing else "assemblé"
+        message = (f"Résultat final assemblé par Milo à partir de {len(done)} morceau(x) des IA : "
+                   "il s'ouvre à droite de l'écran."
+                   + (f" Attention, il manque : {', '.join(missing)}." if missing else ""))
+        return {"status": status, "kind": kind, "path": path,
+                "preview_path": "resultat/index.html", "message": message,
+                "sources": sources, "assembled_by": assembled_by, "cost_usd": 0.0,
+                "missing": missing, "assembled_at": time.time()}
+
+    def _assemble(self, project, complete=None):
+        """Étape d'assemblage après les tâches. Ne refait rien si les morceaux
+        n'ont pas changé (reprise). Échec : repli clair sur le meilleur morceau,
+        sans perdre les résultats des IA."""
+        done = self._done_tasks(project)
+        if not done:
+            project["final"] = {"status": "échec", "kind": "", "path": "", "preview_path": "",
+                                "message": "Assemblage impossible : aucune tâche terminée. "
+                                           "Les résultats des IA, s'il y en a, restent dans le détail du projet.",
+                                "sources": [], "assembled_by": "", "cost_usd": 0.0,
+                                "missing": [t["title"] for t in project.get("tasks") or []],
+                                "assembled_at": time.time(), "signature": ""}
+            return project["final"]
+        signature = self._assembly_signature(project)
+        old = project.get("final") or {}
+        ws = self._workspace(project["id"])
+        if old.get("signature") == signature and old.get("preview_path") \
+                and (ws / old["preview_path"]).is_file():
+            return old
+        try:
+            final = self._build_final(project, complete)
+        except Exception as e:
+            # Repli : le meilleur morceau devient le résultat montré, avec un
+            # message clair. Rien n'est perdu : les morceaux restent en place.
+            out = ws / "resultat"
+            out.mkdir(exist_ok=True)
+            candidates = self._html_candidates(project)
+            if candidates:
+                (out / "index.html").write_text(candidates[0][2], encoding="utf-8")
+                kind, path = "site", "resultat/index.html"
+            else:
+                best = max(done, key=lambda t: len(t.get("result") or ""))
+                (out / "resultat.md").write_text(
+                    f"# {project['idea']}\n\n{(best.get('result') or '').strip()}\n", encoding="utf-8")
+                (out / "index.html").write_text(
+                    "<!DOCTYPE html>\n<html lang=\"fr\"><head><meta charset=\"utf-8\">"
+                    f"<title>{_html.escape(project['idea'][:80])}</title></head><body>"
+                    f"<h1>{_html.escape(project['idea'])}</h1>"
+                    f"<div style=\"white-space:pre-wrap\">{_html.escape((best.get('result') or '').strip())}</div>"
+                    "</body></html>", encoding="utf-8")
+                kind, path = "document", "resultat/resultat.md"
+            final = {"status": "repli", "kind": kind, "path": path,
+                     "preview_path": "resultat/index.html",
+                     "message": "L'assemblage complet a échoué "
+                                f"({str(e)[:160]}). Milo montre le meilleur morceau des IA à la place ; "
+                                "tous les morceaux restent consultables dans le détail du projet.",
+                     "sources": [t["id"] for t in done], "assembled_by": "Milo, en local (repli)",
+                     "cost_usd": 0.0, "missing": [], "assembled_at": time.time()}
+        final["signature"] = signature
+        project["final"] = final
+        self._journal({"kind": "assembly", "project": project["id"], "status": final["status"],
+                       "final_kind": final["kind"], "sources": final["sources"],
+                       "cost_usd": 0.0})
+        return final
 
     @staticmethod
     def _write_html_file(ws, preferred, content):
@@ -577,6 +822,8 @@ class Milo:
         out = {k: d.get(k) for k in ("id", "idea", "status", "created", "updated",
                                      "estimate_usd", "spent_usd", "source")}
         out["progress"] = self._progress(d.get("tasks"))
+        final = d.get("final") or {}
+        out["final"] = {k: final.get(k) for k in ("status", "kind", "path", "message")} if final else None
         return out
 
     def _orphan(self, ws: Path):
@@ -646,7 +893,7 @@ class Milo:
         files.sort(key=lambda f: (f["path"] != "resume.md", f["kind"] != "image", f["path"]))
         return files
 
-    def project_detail(self, pid):
+    def project_detail(self, pid, sign=None):
         """Détail complet pour la vue globale : plan, résultats, résumé, fichiers."""
         project = self.get(pid)
         if not project:
@@ -654,29 +901,52 @@ class Milo:
             if not ws or not ws.is_dir():
                 return None
             project = self._orphan(ws)
+        elif self._done_tasks(project) and project.get("status") not in (
+                "en cours", "planifié", "en attente de validation"):
+            # Projet terminé avant l'assemblage (ou morceaux changés) : Milo
+            # assemble le résultat final à l'ouverture, une seule fois.
+            before = (project.get("final") or {}).get("signature")
+            self._assemble(project)
+            if (project.get("final") or {}).get("signature") != before:
+                self._save(project)
         detail = dict(project)
         detail["progress"] = self._progress(project.get("tasks"))
         detail["files"] = self.project_files(project["id"])
-        detail["html_previews"] = self.html_previews(project)
+        detail["html_previews"] = self.html_previews(project, sign=sign)
         resume = self._workspace(project["id"]) / "resume.md"
         detail["resume"] = (resume.read_text(encoding="utf-8", errors="replace")[:50000]
                             if resume.is_file() else "")
         return detail
 
-    def html_previews(self, project):
+    def html_previews(self, project, sign=None):
         """Sites à montrer dans l'aperçu vivant du détail du projet.
 
         D'abord les fichiers .html de l'espace projet, puis les pages HTML
         complètes trouvées dans les réponses des IA (projets terminés avant
         l'enregistrement automatique des sites). Sans doublon de contenu.
         Le HTML voyage comme donnée : l'interface l'affiche dans une iframe
-        sandboxée, jamais dans son propre contexte.
+        sandboxée, jamais dans son propre contexte. Avec `sign`, chaque site
+        reçoit aussi une adresse signée /sandbox/milo/… servie par server.py
+        avec sa propre CSP autorisant les scripts inline du site : un srcdoc
+        hériterait de la CSP stricte de la page Milo (script-src 'self') et
+        le bouton +1 du compteur ne ferait rien.
         """
         out, seen = [], set()
         ws = self._workspace(project["id"])
+        # Le résultat final assemblé par Milo d'abord : c'est lui que le
+        # panneau de droite montre par défaut, pas les morceaux.
+        final_file = ws / "resultat" / "index.html" if ws else None
+        if final_file and final_file.is_file():
+            try:
+                content = final_file.read_text(encoding="utf-8", errors="replace")[:200000]
+            except OSError:
+                content = ""
+            if content.strip():
+                out.append({"name": "resultat/index.html", "final": True,
+                            "source": "résultat final assemblé par Milo", "content": content})
         if ws and ws.is_dir():
             for f in self.project_files(project["id"]):
-                if f["kind"] != "site" or len(out) >= 10:
+                if f["kind"] != "site" or f["path"] == "resultat/index.html" or len(out) >= 10:
                     continue
                 try:
                     content = (ws / f["path"]).read_text(
@@ -698,9 +968,13 @@ class Milo:
                     out.append({"name": "index.html" if not out else f"site-{len(out) + 1}.html",
                                 "source": f"réponse de {t.get('provider') or 'l’IA'}",
                                 "content": doc[:200000]})
+        if sign:
+            for i, site in enumerate(out):
+                what = "milo:%s:%d" % (project["id"], i)
+                site["url"] = "/sandbox/milo/%s/%d?s=%s" % (project["id"], i, sign(what))
         return out
 
-    def project_file(self, pid, relpath):
+    def project_file(self, pid, relpath, sign=None):
         """Aperçu en lecture seule d'un fichier du projet, chemin strictement protégé.
 
         Renvoie {name, path, kind, bytes, content} pour le texte,
@@ -732,6 +1006,9 @@ class Milo:
         elif ext in self.TEXT_EXTS:
             out["kind"] = "texte"
             out["content"] = target.read_text(encoding="utf-8", errors="replace")[:200000]
+            if sign and ext in (".html", ".htm"):
+                what = "milofile:%s:%s" % (pid, out["path"])
+                out["preview_url"] = "/sandbox/milo-file/%s/%s?s=%s" % (pid, out["path"], sign(what))
         else:
             out["note"] = "Aperçu non disponible pour ce type de fichier."
         return out
@@ -941,6 +1218,12 @@ class Milo:
                 self._save(project)
                 if any(t["status"].startswith(("arrêtée", "en attente")) for t in ready):
                     break
+            # Assemblage final : Milo récupère tous les morceaux des IA et
+            # fabrique le résultat unique montré à droite. Pas d'assemblage
+            # tant qu'une validation coûteuse est en attente (reprise ensuite).
+            if self._done_tasks(project) and not any(
+                    t["status"] == "en attente de validation" for t in project["tasks"]):
+                self._assemble(project, complete)
             statuses = [t["status"] for t in project["tasks"]]
             if all(s.startswith("terminée") for s in statuses):
                 project["status"] = "terminé"
@@ -996,8 +1279,10 @@ class Milo:
         p = self.get(oid)
         if not p:
             return None
+        final = p.get("final") or {}
         return {"order_id": p["id"], "status": p["status"], "idea": p["idea"],
                 "estimate_usd": p["estimate_usd"], "spent_usd": p.get("spent_usd", 0),
+                "final": {k: final.get(k) for k in ("status", "kind", "path", "message")} if final else None,
                 "tasks": [{"title": t["title"], "status": t["status"],
                            "provider": t["provider"], "model": t["model"],
                            "result": t.get("result", "")[:4000]} for t in p["tasks"]]}

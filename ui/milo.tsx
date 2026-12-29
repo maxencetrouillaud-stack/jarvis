@@ -44,32 +44,59 @@ function ProjectImage({ pid, file }: { pid: string; file: any }) {
   );
 }
 
-/** Aperçu vivant d'un site produit par une IA, comme un petit navigateur.
- *  Sécurité : le HTML généré tourne dans une iframe sandboxée
- *  (sandbox="allow-scripts" seulement) : origine opaque,
- *  aucun accès à l'interface Milo, à son jeton de session, à ses réglages
- *  ni à ses clés. Les scripts du site fonctionnent (compteur, boutons…). */
-function HtmlPreview({ site }: { site: any }) {
+/** Aperçu vivant d'un site produit par une IA, comme un artefact Claude :
+ *  panneau latéral droit, un seul site à la fois, code masqué par défaut.
+ *  Sécurité : le site est servi par la route signée /sandbox/milo/… avec sa
+ *  propre CSP (scripts inline autorisés, aucune connexion réseau) et chargé
+ *  dans une iframe sandbox="allow-scripts" : origine opaque, aucun accès à
+ *  l'interface Milo, à son jeton de session, à ses réglages ni à ses clés.
+ *  Jamais de srcdoc : il hériterait de la CSP stricte de la page Milo et les
+ *  scripts du site (bouton +1 du compteur) seraient bloqués. */
+function SitePanel({ sites, idx, setIdx, onClose }: any) {
   const [reload, setReload] = useState(0);
+  const [tab, setTab] = useState("apercu");
+  const [width, setWidth] = useState(560);
   const frame = useRef<HTMLDivElement>(null);
+  const site = sites[Math.min(idx, sites.length - 1)];
+  if (!site) return null;
   const download = () => {
     const url = URL.createObjectURL(new Blob([site.content], { type: "text/html" }));
     const a = document.createElement("a");
     a.href = url; a.download = site.name.split("/").pop() || "index.html"; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   };
+  const drag = (e: any) => {
+    e.preventDefault();
+    const x0 = e.clientX, w0 = width;
+    const move = (ev: any) => setWidth(Math.max(320, Math.min(window.innerWidth - 320, w0 + x0 - ev.clientX)));
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
   return (
-    <div className="milo-browser" ref={frame}>
+    <aside className="milo-side" ref={frame} style={{ width }}>
+      <div className="milo-side-grip" onPointerDown={drag} title="Glisser pour redimensionner" />
       <div className="milo-browser-bar">
         <span className="milo-browser-dots" aria-hidden="true"><i /><i /><i /></span>
         <span className="milo-browser-addr" title={site.source}>{site.name}</span>
         <button className="link" onClick={() => setReload(reload + 1)}>Recharger</button>
         <button className="link" onClick={() => frame.current?.requestFullscreen?.()}>Plein écran</button>
         <button className="link" onClick={download}>Télécharger</button>
+        <button className="link" onClick={onClose} title="Fermer le panneau">✕</button>
       </div>
-      <iframe key={reload} className="milo-browser-frame" title={`Aperçu du site ${site.name}`}
-        sandbox="allow-scripts" srcDoc={site.content} />
-    </div>
+      <div className="milo-side-tabs">
+        <button className={tab === "apercu" ? "on" : ""} onClick={() => setTab("apercu")}>Aperçu</button>
+        <button className={tab === "code" ? "on" : ""} onClick={() => setTab("code")}>Code</button>
+        {sites.length > 1 && <select className="select" value={idx} onChange={(e) => setIdx(Number(e.target.value))}
+          title="Résultat final assemblé par Milo, ou un morceau d'une IA">
+          {sites.map((x: any, i: number) => <option key={i} value={i}>{x.final ? "★ Résultat final" : x.name} · {x.source}</option>)}
+        </select>}
+      </div>
+      {tab === "apercu"
+        ? <iframe key={reload + site.name} className="milo-browser-frame" title={`Aperçu du site ${site.name}`}
+            sandbox="allow-scripts" src={site.url} />
+        : <pre className="milo-side-code">{site.content}</pre>}
+    </aside>
   );
 }
 
@@ -83,6 +110,9 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
   const [projects, setProjects] = useState<any[]>([]);
   const [cur, setCur] = useState<any>(null);
   const [preview, setPreview] = useState<any>(null);
+  const [siteIdx, setSiteIdx] = useState(0);
+  const [panelOpen, setPanelOpen] = useState(true);
+  const [fileSite, setFileSite] = useState<any>(null);
   const [busy, setBusy] = useState(false);
 
   const loadList = () => api<any[]>("GET", "/api/milo/projects").then(setProjects).catch(() => {});
@@ -116,9 +146,15 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
       loadList();
     } catch (e: any) { toast(e.message, "error"); }
   };
-  const openProject = (id: string) => { setPreview(null); loadCur(id); };
+  const openProject = (id: string) => { setPreview(null); setFileSite(null); setSiteIdx(0); setPanelOpen(true); loadCur(id); };
   const openFile = async (f: any) => {
-    try { setPreview(await api("GET", `/api/milo/projects/${cur.id}/files/${encodeURIComponent(f.path)}`)); }
+    try {
+      const got = await api<any>("GET", `/api/milo/projects/${cur.id}/files/${encodeURIComponent(f.path)}`);
+      if (/\.html?$/.test(f.path) && got.preview_url) {
+        setFileSite({ name: f.path, source: "fichier du projet", content: got.content, url: got.preview_url });
+        setPanelOpen(true);
+      } else setPreview(got);
+    }
     catch (e: any) { toast(e.message, "error"); }
   };
 
@@ -154,7 +190,8 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
         <p className="muted">Donnez une idée : Milo la découpe sur ce PC, sans consommer de token,
           répartit les tâches entre les IA (code → Qwen, graphismes → GPT, images → Gemini,
           architecture et revue → Claude) et choisit le modèle le moins coûteux capable de réussir.
-          Tout ce que les IA produisent est regroupé ici, dans la vue globale des projets.</p>
+          Ensuite Milo récupère tout ce que les IA produisent, l'assemble et vous montre le
+          résultat final à droite de l'écran : vous n'avez pas à chercher les morceaux dans chaque IA.</p>
       </div></header>
       <div className="card">
         <label>Idée de projet
@@ -190,20 +227,26 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
           </button>))}</div>
       </div>
 
-      {cur && <div className="card">
+      {cur && <div className="card milo-detail">
+        <div className="milo-layout">
+        <div className="milo-main">
         <h3>{cur.idea}</h3>
         <p className="muted small">État : {cur.status} · estimé {money(cur.estimate_usd)} ·
           dépensé {money(cur.spent_usd)} · créé le {fmtDate(cur.created)} · mis à jour le {fmtDate(cur.updated)}</p>
         <Progress p={cur.progress} />
+        {cur.final?.message && <div className="milo-resume">
+          <h4>Résultat final assemblé par Milo</h4>
+          <p className="small">{cur.final.message}</p>
+          {cur.final.path && <p className="muted small">Fichier : {cur.final.path} ·
+            les morceaux des IA restent consultables ci-dessous.</p>}
+        </div>}
         {cur.resume && <div className="milo-resume">
           <h4>Résumé du projet</h4>
           <Markdown text={cur.resume} />
         </div>}
-        {cur.html_previews?.length > 0 && <>
-          <h4>Aperçu du site</h4>
-          <p className="muted small">Le site produit par les IA, vivant dans Milo : cliquez dedans, il fonctionne.</p>
-          {cur.html_previews.map((s: any) => <HtmlPreview key={s.name + s.source} site={s} />)}
-        </>}
+        {cur.html_previews?.length > 0 && !panelOpen && <div className="row">
+          <button className="btn" onClick={() => setPanelOpen(true)}>Ouvrir le résultat final à droite</button>
+        </div>}
         {cur.tasks?.length > 0 && <>
           <h4>Plan et résultats des IA</h4>
           <div className="plist">{cur.tasks.map((t: any) => taskRow(t, true))}</div>
@@ -224,9 +267,7 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
         {preview && <div className="milo-resume">
           <h4>Aperçu : {preview.path}</h4>
           {preview.content !== undefined
-            ? (/\.html?$/.test(preview.path)
-              ? <HtmlPreview site={{ name: preview.path, source: "fichier du projet", content: preview.content }} />
-              : preview.path.endsWith(".md") ? <Markdown text={preview.content} /> : <pre className="wrap">{preview.content}</pre>)
+            ? (preview.path.endsWith(".md") ? <Markdown text={preview.content} /> : <pre className="wrap">{preview.content}</pre>)
             : <p className="muted small">{preview.note || "Aperçu non disponible."}</p>}
           <button className="link" onClick={() => setPreview(null)}>Fermer l'aperçu</button>
         </div>}
@@ -235,6 +276,11 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
             <button className="btn primary" onClick={() => resume(true)}>Valider l'étape coûteuse et continuer</button>}
           {["partiel", "en pause", "arrêté (budget)"].includes(cur.status) &&
             <button className="btn" onClick={() => resume()}>Reprendre</button>}
+        </div>
+        </div>
+        {panelOpen && (fileSite || cur.html_previews?.length > 0) &&
+          <SitePanel sites={fileSite ? [fileSite] : cur.html_previews} idx={siteIdx} setIdx={setSiteIdx}
+            onClose={() => { setPanelOpen(false); setFileSite(null); }} />}
         </div>
       </div>}
     </div>

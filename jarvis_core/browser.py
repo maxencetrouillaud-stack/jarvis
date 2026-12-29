@@ -298,6 +298,7 @@ class Chromium:
         self.thread = None
         self.error = ""
         self.channel = ""
+        self.verified_at = None   # dernier lancement réel réussi (pas une simple détection d'installation)
         self._ready = threading.Event()
         self._ctx = None
         self._pending_popups = []
@@ -310,12 +311,27 @@ class Chromium:
         except ImportError:
             return False
 
-    def available(self):
+    CHANNEL_LABELS = {"msedge": "Microsoft Edge", "chrome": "Google Chrome", "chromium": "Chromium"}
+
+    def status(self):
+        """État honnête du moteur : « prêt » seulement après un lancement réel réussi.
+        Playwright importable ne prouve pas qu'Edge/Chrome/Chromium démarre sur ce PC."""
         if not self.installed():
-            return False, "Playwright n'est pas installé (Réglages › Navigateur › Installer le moteur Chromium)"
-        if self.error:
-            return False, self.error
-        return True, ""
+            state, reason = "absent", "Playwright n'est pas installé (Réglages › Navigateur › Installer le moteur Chromium)"
+        elif self.thread and self.thread.is_alive() and self._ctx is not None:
+            state, reason = "pret", ""
+        elif self.error:
+            state, reason = "erreur", self.error
+        else:
+            state, reason = "a_verifier", "Playwright est installé, mais le navigateur n'a pas encore été lancé sur ce PC"
+        return {"state": state, "available": state != "absent", "installed": state != "absent",
+                "verified": state == "pret", "verified_at": self.verified_at, "channel": self.channel,
+                "channel_label": self.CHANNEL_LABELS.get(self.channel, ""), "reason": reason}
+
+    def available(self):
+        """Peut-on tenter de lancer le navigateur ? (une erreur passée n'interdit pas de réessayer)"""
+        st = self.status()
+        return st["available"], st["reason"]
 
     def _start(self):
         if self.thread and self.thread.is_alive():
@@ -354,6 +370,8 @@ class Chromium:
             from playwright.sync_api import sync_playwright
             with sync_playwright() as p:
                 self._ctx = self._launch(p)
+                self.verified_at = time.time()
+                self.error = ""
                 self._ctx.on("page", lambda page: self._pending_popups.append(page))
                 for pg in list(self._ctx.pages):   # page vide ouverte d'office par le profil persistant
                     pg.close()
@@ -562,10 +580,8 @@ class Browser:
         return f"/media/p?u={urllib.parse.quote(url, safe='')}&s={self.ws.sign('p' + url)}"
 
     def engines(self):
-        ok, why = self.chromium.available()
         return {"lecture": {"available": True, "label": "Lecture"},
-                "chromium": {"available": ok, "label": "Chromium", "reason": why, "installed": self.chromium.installed(),
-                             "channel": self.chromium.channel}}
+                "chromium": {"label": "Chromium", **self.chromium.status()}}
 
     def _engine(self, wanted):
         wanted = wanted or self.settings.get("browser_engine", "auto")
@@ -604,17 +620,31 @@ class Browser:
                 agents = [t for t in self.tabs.values() if t.owner == "agent"]
                 for old in agents[:-6]:
                     self._close_nolock(old.id)
+        fallback = ""
         if eng == "chromium":
             try:
                 self.chromium.new_page(tab.id)
             except BrowserError as e:
-                tab.engine, tab.error = "lecture", f"Chromium indisponible, mode lecture : {e}"
+                tab.engine = "lecture"
+                fallback = f"Le navigateur Chromium n'a pas démarré, mode lecture à la place : {e}"
         self._publish(tab, "ouvert")
         if target:
             self.navigate(tab.id, target)
         else:
             self._show_home(tab)
+        if fallback and not tab.error:
+            tab.error = fallback
+            self._publish(tab, "erreur")
         return tab.view(full=True)
+
+    def test_chromium(self, url="https://example.com"):
+        """Vérification réelle, sur clic de l'utilisateur : lancer le navigateur et ouvrir une vraie page."""
+        view = self.open(url, "chromium")
+        ok = view["engine"] == "chromium" and not view["error"] and view["kind"] == "page"
+        return {"ok": ok, "tab": view, "engines": self.engines(),
+                "message": (f"Navigateur internet prêt et vérifié ({self.chromium.status()['channel_label'] or 'Chromium'}) : "
+                            f"« {view['title']} » est ouverte dans l'onglet Navigateur." if ok else
+                            view["error"] or "Le navigateur Chromium n'a pas pu ouvrir la page de test.")}
 
     def _close_nolock(self, tid):
         t = self.tabs.pop(tid, None)
@@ -678,13 +708,23 @@ class Browser:
     def step(self, tid, delta):
         tab = self.get(tid)
         if tab.engine == "chromium" and tab.kind == "page":
+            new = tab.pos + delta
+            if not 0 <= new < len(tab.history):
+                return tab.view(full=True)
+            tab.loading = True   # l'événement « navigated » ne doit pas réécrire l'historique pendant le pas
             try:
                 info = self.chromium.history_step(tid, delta)
+                tab.pos = new
                 tab.url, tab.title = info["url"], info["title"] or info["url"]
+                tab.error = ""
                 self._publish(tab, "chargé")
                 return tab.view(full=True)
-            except BrowserError:
-                pass
+            except BrowserError as e:
+                tab.error = str(e)
+                self._publish(tab, "erreur")
+                return tab.view(full=True)
+            finally:
+                tab.loading = False
         new = tab.pos + delta
         if not 0 <= new < len(tab.history):
             return tab.view(full=True)
@@ -694,9 +734,15 @@ class Browser:
     def reload(self, tid):
         tab = self.get(tid)
         if tab.engine == "chromium" and tab.kind == "page":
-            info = self.chromium.reload(tid)
-            tab.url, tab.title = info["url"], info["title"] or info["url"]
-            self._publish(tab, "chargé")
+            tab.loading = True
+            try:
+                info = self.chromium.reload(tid)
+                tab.url, tab.title, tab.error = info["url"], info["title"] or info["url"], ""
+            except BrowserError as e:
+                tab.error = str(e)
+            finally:
+                tab.loading = False
+            self._publish(tab, "erreur" if tab.error else "chargé")
             return tab.view(full=True)
         if tab.kind == "recherche" and tab.doc:
             return self.search_in_tab(tab, tab.doc.get("query", ""), push=False)
@@ -707,11 +753,11 @@ class Browser:
         engine = self._engine(engine)
         if engine == tab.engine:
             return tab.view(full=True)
-        if tab.engine == "chromium":
+        if engine == "chromium":
+            self.chromium.new_page(tid)   # lève avant toute bascule si le navigateur ne démarre pas
+        elif tab.engine == "chromium":
             self.chromium.close(tid)
         tab.engine = engine
-        if engine == "chromium":
-            self.chromium.new_page(tid)
         return self.navigate(tid, tab.url, push=False) if tab.url != HOME else tab.view(full=True)
 
     # ------------------------------------------------------------------ mode lecture
