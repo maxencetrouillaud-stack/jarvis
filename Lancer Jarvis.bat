@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title Jarvis
+title Milo
 cd /d "%~dp0"
 
 where py >nul 2>nul

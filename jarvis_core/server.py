@@ -1,4 +1,4 @@
-"""Serveur local de Jarvis : sert l'interface et l'API sur 127.0.0.1 uniquement."""
+"""Serveur local de Milo (nom interne du code : jarvis) : interface et API sur 127.0.0.1 uniquement."""
 import argparse
 import json
 import mimetypes
@@ -16,7 +16,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, kb_api, launcher, memory as mem, studio_api
+from . import __version__, kb_api, launcher, memory as mem, milo_api, studio_api
+from .milo import Milo, serve_remote
 from .artifacts import Artifacts, CSP as ARTIFACT_CSP
 from .browser import Browser
 from .collect import CollectError, fetch as fetch_url
@@ -81,6 +82,8 @@ class App:
                                self.research.wiki, (ko.get("endpoints") or {}).get("brave"), ko.get("install_cmds"))
         self.missions = Missions(self)
         self.brain.missions = self.missions
+        self.milo = Milo(self.settings, self.keys, self.brain, self.home)
+        self.remote_httpd = None
         try:
             self.ws.purge_temporary(int(self.settings.get("images_keep_days", 7)))
         except Exception as e:
@@ -115,7 +118,18 @@ class App:
                                         "composition). Keep every element requested. Output only the prompt, one line.",
                                    [{"role": "user", "content": text}], 300, 0.3).strip().strip('"')
 
+    def start_remote(self):
+        """File d'ordres distante Muse -> Milo, si activée dans les réglages."""
+        if not self.settings.get("milo_remote_enabled") or self.remote_httpd is not None:
+            return self.remote_httpd
+        self.remote_httpd = serve_remote(self.milo, str(self.settings.get("milo_remote_bind") or "127.0.0.1"),
+                                         int(self.settings.get("milo_remote_port") or 8766))
+        return self.remote_httpd
+
     def close(self):
+        if self.remote_httpd is not None:
+            self.remote_httpd.shutdown()
+            self.remote_httpd = None
         try:
             self.browser.shutdown()
         except Exception:
@@ -145,6 +159,9 @@ class App:
             "first_run": not self.settings.get("user_name") and self.store.stats()["messages"] == 0,
             "workspace": self.ws.stats(),
             "artifact_kinds": studio_api.ARTIFACT_KINDS,
+            "milo": {"projects": self.milo.list_projects()[:10],
+                     "remote_enabled": bool(self.settings.get("milo_remote_enabled")),
+                     "budget_usd": self.settings.get("milo_budget_project_usd")},
         }
 
 
@@ -402,6 +419,14 @@ def make_handler(app: App):
                 return self._json(res)
             if path == "/api/events" and method == "GET":
                 return self._events(q)
+            if path.startswith("/api/milo/"):
+                try:
+                    res = milo_api.handle(app, method, path, q, self._body)
+                except milo_api.Bad as e:
+                    raise HttpError(e.code, str(e)) from None
+                if res is None:
+                    raise HttpError(404, "Route inconnue")
+                return self._json(res)
             try:
                 res = studio_api.handle(app, method, path, q, self._body)
             except studio_api.Bad as e:
@@ -726,7 +751,7 @@ def open_window(url):
     return "navigateur par défaut"
 
 
-def notify(text, title="Jarvis", gui=False):
+def notify(text, title="Milo", gui=False):
     """Message à l'utilisateur : console, et boîte de dialogue Windows quand il n'y a pas de console."""
     print(text)
     if gui and sys.platform == "win32":
@@ -757,7 +782,7 @@ def _relaunch(port, gui):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="jarvis", description="Jarvis — assistant personnel local")
+    ap = argparse.ArgumentParser(prog="milo", description="Milo — assistant personnel local (code interne : jarvis)")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-window", action="store_true", help="ne pas ouvrir la fenêtre")
     ap.add_argument("--app", action="store_true",
@@ -808,7 +833,7 @@ def main(argv=None):
 
     app.httpd = httpd
     url = f"http://127.0.0.1:{port}/"
-    print(f"Jarvis {__version__} — {url}")
+    print(f"Milo {__version__} — {url}")
     print(f"Données : {app.home}")
     if not gui:
         print("Laissez cette fenêtre ouverte. Ctrl+C pour arrêter.")
@@ -835,6 +860,12 @@ def main(argv=None):
                 httpd.shutdown()
                 return
 
+    try:
+        if app.start_remote() is not None:
+            print(f"Accès distant Milo : {app.settings.get('milo_remote_bind')}:"
+                  f"{app.settings.get('milo_remote_port')} (jeton requis)")
+    except Exception as e:
+        print(f"Accès distant Milo non démarré : {e}")
     threading.Thread(target=warmup, daemon=True).start()
     threading.Thread(target=app.updater.auto_loop, daemon=True).start()
     if args.app:

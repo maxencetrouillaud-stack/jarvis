@@ -1,0 +1,66 @@
+"""Routes HTTP locales du mode chef de projet Milo (panneau « Projet Milo »).
+
+Ces routes passent par le garde local habituel de server.py (127.0.0.1 + jeton de
+session). L'accès distant de Muse passe par l'API séparée de milo.py, avec son
+propre jeton, et n'est jamais exposé par ces routes.
+"""
+import re
+
+
+class Bad(Exception):
+    def __init__(self, code, msg):
+        super().__init__(msg)
+        self.code = code
+
+
+def handle(app, method, path, q, body):
+    """Renvoie un objet JSON, ou None si la route n'existe pas. `body` est une fonction."""
+    milo = app.milo
+    if path == "/api/milo/plan" and method == "POST":
+        try:
+            return milo.plan(str(body().get("idea") or ""))
+        except ValueError as e:
+            raise Bad(400, str(e)) from None
+    if path == "/api/milo/projects" and method == "GET":
+        return milo.list_projects()
+    if path == "/api/milo/projects" and method == "POST":
+        b = body()
+        try:
+            project = milo.create(str(b.get("idea") or ""),
+                                  approve_expensive=bool(b.get("approve_expensive")))
+        except ValueError as e:
+            raise Bad(400, str(e)) from None
+        if b.get("launch", True):
+            milo.run_async(project["id"])
+        return milo.get(project["id"])
+    m = re.match(r"^/api/milo/projects/([\w-]+)(/run)?$", path)
+    if m:
+        project = milo.get(m.group(1))
+        if not project:
+            raise Bad(404, "Projet Milo introuvable.")
+        if m.group(2) and method == "POST":
+            b = body()
+            milo.run_async(project["id"], approve_expensive=b.get("approve_expensive"))
+            return milo.get(project["id"])
+        if method == "GET":
+            return project
+    if path == "/api/milo/learning" and method == "GET":
+        return milo.learning()
+    m = re.match(r"^/api/milo/projects/([\w-]+)/feedback$", path)
+    if m and method == "POST":
+        b = body()
+        try:
+            return milo.feedback(m.group(1), str(b.get("task_id") or ""), str(b.get("rating") or ""))
+        except ValueError as e:
+            raise Bad(400, str(e)) from None
+    if path == "/api/milo/remote" and method == "GET":
+        return {"enabled": bool(app.settings.get("milo_remote_enabled")),
+                "bind": app.settings.get("milo_remote_bind"),
+                "port": app.settings.get("milo_remote_port"),
+                "has_token": bool(milo.remote_token()),
+                "running": app.remote_httpd is not None}
+    if path == "/api/milo/remote/token" and method == "POST":
+        # Le jeton n'est renvoyé qu'ici, à la demande explicite, pour être transmis
+        # à Muse par un canal sûr. Il reste stocké chiffré (DPAPI sous Windows).
+        return {"token": milo.remote_token(create=True)}
+    return None

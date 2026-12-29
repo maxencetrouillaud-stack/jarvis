@@ -333,10 +333,10 @@ export function ModelsView({ state, setState, toast }: P) {
             <ModelSelect providers={state.providers} value={s.utility_model} emptyLabel="Le même que pour la réponse"
               onChange={(v) => patch({ utility_model: v })} className="select" /></label>
         </div>
-        <Toggle checked={s.auto_route} label="Sélection automatique selon la tâche"
-          hint="Jarvis reconnaît le type de demande (mots-clés et longueur) et utilise le modèle que vous avez associé ci-dessous. Si ce modèle échoue, il bascule sur le modèle par défaut."
-          onChange={(v) => patch({ auto_route: v })} />
-        {s.auto_route && (
+        <Toggle checked={s.milo_legacy_auto_route} label="Ancien choix automatique selon la tâche (déconseillé)"
+          hint="Ancien mécanisme par mots-clés, désactivé par défaut : Milo calcule désormais ses décisions localement (panneau Projet Milo). Activez-le seulement si vous voulez retrouver l'ancien comportement dans le chat."
+          onChange={(v) => patch({ milo_legacy_auto_route: v })} />
+        {s.milo_legacy_auto_route && (
           <div className="form routes">
             {Object.entries(state.routes).map(([k, label]) => (
               <label key={k}>{label}

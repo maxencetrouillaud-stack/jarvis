@@ -1,4 +1,4 @@
-"""Installe Jarvis comme une application Windows.
+"""Installe Milo (nom interne : jarvis) comme une application Windows.
 
     py install.py                 installe depuis ce dossier
     py install.py --from-github   installe la dernière version publiée (utilisé par install.ps1)
@@ -6,11 +6,11 @@
 
 Ce que fait l'installation :
   - copie l'application dans %LOCALAPPDATA%\\Programs\\Jarvis\\app ;
-  - crée les raccourcis « Jarvis » sur le Bureau et dans le menu Démarrer (sans fenêtre noire) ;
-  - inscrit Jarvis dans « Applications installées » de Windows (pour pouvoir le désinstaller) ;
-  - lance Jarvis.
+  - crée les raccourcis « Milo » sur le Bureau et dans le menu Démarrer (sans fenêtre noire) ;
+  - inscrit Milo dans « Applications installées » de Windows (pour pouvoir le désinstaller) ;
+  - lance Milo.
 Vos données (mémoire, connaissances, clés, réglages) restent dans %APPDATA%\\Jarvis : rien n'y est touché.
-Ensuite, les nouvelles versions s'installent depuis Jarvis lui-même (Réglages › Mises à jour), sans rien télécharger à la main.
+Ensuite, les nouvelles versions s'installent depuis Milo lui-même (Réglages › Mises à jour), sans rien télécharger à la main.
 """
 import argparse
 import hashlib
@@ -129,10 +129,10 @@ def shortcuts(app, version):
     for folder in (desktop, start):
         if not folder.exists():
             continue
-        lnk = folder / "Jarvis.lnk"
+        lnk = folder / "Milo.lnk"
         ps = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{lnk}');"
               f"$s.TargetPath='{target}';$s.Arguments='\"{script}\" --app';$s.WorkingDirectory='{app}';"
-              f"$s.IconLocation='{icon},0';$s.Description='Jarvis, assistant personnel';$s.Save()")
+              f"$s.IconLocation='{icon},0';$s.Description='Milo, assistant personnel';$s.Save()")
         r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
                            capture_output=True, text=True, timeout=30)
         if r.returncode == 0:
@@ -143,7 +143,7 @@ def shortcuts(app, version):
         import winreg
         key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Jarvis")
         py = Path(sys.executable)
-        for name, val in (("DisplayName", "Jarvis"), ("DisplayVersion", version), ("Publisher", "Maxence"),
+        for name, val in (("DisplayName", "Milo"), ("DisplayVersion", version), ("Publisher", "Maxence"),
                           ("DisplayIcon", str(icon)), ("InstallLocation", str(app.parent)),
                           ("UninstallString", f'"{py}" "{app / "install.py"}" --uninstall')):
             winreg.SetValueEx(key, name, 0, winreg.REG_SZ, val)
@@ -158,13 +158,13 @@ def shortcuts(app, version):
 def uninstall():
     root = install_root()
     if ping():
-        say("Jarvis est ouvert : fermez sa fenêtre, attendez quelques secondes, puis relancez la désinstallation.")
+        say("Milo est ouvert : fermez sa fenêtre, attendez quelques secondes, puis relancez la désinstallation.")
         return 1
     say(f"Désinstallation de Jarvis ({root})")
     if sys.platform == "win32":
         desktop = Path(os.environ.get("USERPROFILE", "")) / "Desktop"
         start = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
-        for lnk in (desktop / "Jarvis.lnk", start / "Jarvis.lnk"):
+        for lnk in (desktop / "Milo.lnk", start / "Milo.lnk", desktop / "Jarvis.lnk", start / "Jarvis.lnk"):
             lnk.unlink(missing_ok=True)
         try:
             import winreg
@@ -186,7 +186,7 @@ def uninstall():
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Installation de Jarvis")
+    ap = argparse.ArgumentParser(description="Installation de Milo")
     ap.add_argument("--from-github", action="store_true")
     ap.add_argument("--uninstall", action="store_true")
     ap.add_argument("--dest", help=argparse.SUPPRESS)
@@ -195,7 +195,7 @@ def main(argv=None):
     ap.add_argument("--no-launch", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     if sys.version_info < (3, 9):
-        say("Jarvis demande Python 3.9 ou plus récent : https://www.python.org/downloads/")
+        say("Milo demande Python 3.9 ou plus récent : https://www.python.org/downloads/")
         return 1
     if a.uninstall:
         return uninstall()
@@ -205,12 +205,12 @@ def main(argv=None):
         if not ping():
             break
         if _ == 0:
-            say("Jarvis est ouvert : fermez sa fenêtre (ou sa fenêtre noire). L'installation continue dès qu'il est arrêté…")
+            say("Milo est ouvert : fermez sa fenêtre (ou sa fenêtre noire). L'installation continue dès qu'il est arrêté…")
         time.sleep(3)
     else:
-        say("Jarvis est toujours ouvert : installation annulée.")
+        say("Milo est toujours ouvert : installation annulée.")
         return 1
-    say("Installation de Jarvis")
+    say("Installation de Milo")
     say("  téléchargement de la dernière version…" if a.from_github else f"  depuis {HERE}")
     try:
         m, read = remote_files(a.repo, a.raw) if a.from_github else local_files()
@@ -220,17 +220,17 @@ def main(argv=None):
     root.mkdir(parents=True, exist_ok=True)
     copy_app(m, read, app)
     places = shortcuts(app, m["version"])
-    say(f"Jarvis {m['version']} est installé dans {app}")
+    say(f"Milo {m['version']} est installé dans {app}")
     for p in places:
         say(f"  raccourci : {p}")
-    say("Les prochaines versions s'installeront depuis Jarvis : Réglages › Mises à jour.")
+    say("Les prochaines versions s'installeront depuis Milo : Réglages › Mises à jour.")
     if not a.no_launch:
         args = [str(pythonw()), str(app / "run.py"), "--app"]
         kw = {"cwd": str(app)}
         if sys.platform == "win32":
             kw["creationflags"] = 0x00000008 | 0x00000200
         subprocess.Popen(args, **kw)
-        say("Jarvis démarre…")
+        say("Milo démarre…")
     return 0
 
 

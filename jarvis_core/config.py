@@ -28,11 +28,11 @@ DEFAULT_PERSONALITY = (
 )
 
 DEFAULTS = {
-    "assistant_name": "Jarvis",
+    "assistant_name": "Milo",
     "user_name": "",
     "personality": DEFAULT_PERSONALITY,
     "default_model": "",          # "fournisseur:modèle"
-    "auto_route": True,
+    "auto_route": False,        # ancien routage automatique Jarvis : désactivé (voir milo_legacy_auto_route)
     "routes": {"code": "", "reasoning": "", "creative": "", "quick": "", "general": ""},
     "utility_model": "",          # modèle (idéalement rapide) pour mémoire / plans / vérification
     "embedding_model": "auto",    # "auto", "none" ou "fournisseur:modèle"
@@ -69,7 +69,7 @@ DEFAULTS = {
     "research_watch": True,                # veille : relancer les sujets suivis à leur échéance
     "update_check": True,          # chercher les mises à jour au démarrage puis toutes les 6 heures
     "update_repo": "",             # dépôt GitHub public des versions (vide : dépôt officiel de Jarvis)
-    "voice_wake_word": "jarvis",   # mot-clé du mode mains libres
+    "voice_wake_word": "milo",   # mot-clé du mode mains libres
     "voice_handsfree": False,      # écoute permanente du mot-clé
     "voice_speak": True,           # lire les réponses à voix haute quand la demande est vocale
     "voice_barge_in": True,        # couper la parole de l'assistant en parlant
@@ -100,6 +100,18 @@ DEFAULTS = {
     "image_cf_base": "",           # adresse de l'API Cloudflare (vide = officielle ; utilisée par les tests)
     "image_size": "",              # "", "1K", "2K" ou "4K"
     "images_keep_days": 7,         # images générées non enregistrées : effacées après ce délai
+    # --- Milo, mode chef de projet local (sans token pour Milo lui-même)
+    "milo_legacy_auto_route": False,  # ancien choix automatique par mots-clés : secondaire, désactivé par défaut
+    "milo_routing": {},            # répartition par type de tâche, ex. {"code": ["qwen", "anthropic"]}
+    "milo_prices": {},             # niveaux/prix approximatifs par fournisseur (voir milo.py)
+    "milo_budget_project_usd": 5.0,     # plafond par projet (0 = pas de plafond)
+    "milo_budget_provider_usd": {},     # plafonds par fournisseur, ex. {"anthropic": 2.0}
+    "milo_approval_threshold_usd": 1.0, # validation demandée avant une étape estimée au-dessus
+    "milo_parallel": 2,            # tâches indépendantes lancées en parallèle
+    "milo_remote_enabled": False,  # file d'ordres distante (Muse -> Milo), désactivée par défaut
+    "milo_remote_bind": "127.0.0.1",    # adresse d'écoute : mettre l'adresse Tailscale du PC
+    "milo_remote_port": 8766,
+    "milo_remote_allow_public": False,  # ne jamais exposer publiquement sans le vouloir explicitement
     "providers": {
         "anthropic": {"enabled": True, "base_url": "https://api.anthropic.com"},
         "openai": {"enabled": True, "base_url": "https://api.openai.com/v1"},

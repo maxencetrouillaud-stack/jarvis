@@ -183,12 +183,15 @@ class Brain:
             if requested not in avail:
                 raise ProviderError(f"Le modèle {requested} n'est pas disponible actuellement.")
             return [requested], route, "choisi manuellement"
-        if self.settings.get("auto_route"):
+        # Ancien routage automatique par mots-clés : secondaire et désactivé par
+        # défaut (Maxence le trouvait mauvais). Les décisions de répartition sont
+        # désormais calculées localement par Milo (jarvis_core/milo.py).
+        if self.settings.get("milo_legacy_auto_route"):
             routed = self.settings.get("routes", {}).get(route, "")
             if routed in avail:
                 cands = [routed] + ([default] if default != routed else [])
                 return cands, route, f"routage automatique : {ROUTES[route].lower()}"
-        return [default], route, "modèle par défaut"
+        return [default], route, "modèle par défaut (Milo décide localement pour les projets)"
 
     def utility_ref(self, fallback):
         u = self.settings.get("utility_model")
