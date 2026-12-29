@@ -271,11 +271,12 @@ export function BrowserView({ toast, active, openUrl, openSide, askJarvis, goSet
 
 function Home({ st, go, goSettings }: { st: BState | null; go: (u: string) => void; goSettings: () => void }) {
   const ch = st?.engines.chromium;
+  const engineLabel = ({ google: "Google", duckduckgo: "DuckDuckGo", qwant: "Qwant", bing: "Bing", ecosia: "Ecosia" } as Record<string, string>)[st?.search_engine || "google"] || "Google";
   return (
     <div className="bhome">
       <Icon name="globe" size={40} />
       <h2>Navigateur de Milo</h2>
-      <p className="muted">Tapez une adresse ou une recherche. Les pages ouvertes par Milo apparaissent en onglets marqués « IA ».</p>
+      <p className="muted">Tapez une adresse ou une recherche ({engineLabel}). Les pages ouvertes par Milo apparaissent en onglets marqués « IA ».</p>
       {!st?.web_search && <div className="notice info slim"><Icon name="search" size={15} /><span>Sans clé de recherche web, les recherches en mode lecture se limitent à Wikipédia et aux sources scientifiques. Le mode Chromium ouvre n'importe quelle adresse.</span></div>}
       {ch && ch.state !== "pret" && <div className="notice info slim"><Icon name="bolt" size={15} />
         <span>{ch.state === "a_verifier" ? "Le navigateur internet est installé mais pas encore vérifié sur ce PC : tapez une adresse, ou testez-le dans les Réglages."

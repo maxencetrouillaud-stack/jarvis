@@ -474,6 +474,21 @@ class Server(Base):
         self.assertEqual(self.call("GET", "/%2e%2e/README.md", token=False)[0], 404)
         self.assertEqual(self.call("POST", "/api/chat", {"conversation_id": "x", "message": " "})[0], 400)
 
+    def test_search_engine_google_default_and_migration(self):
+        # 0.9.1 : Google par défaut ; l'ancien défaut DuckDuckGo enregistré dans
+        # settings.json (jamais choisissable dans l'interface) migre une seule fois.
+        p = Path(self.tmp) / "settings-google.json"
+        self.assertEqual(Settings(p).get("browser_search_engine"), "google")
+        p.write_text(json.dumps({"browser_search_engine": "duckduckgo"}), encoding="utf-8")
+        self.assertEqual(Settings(p).get("browser_search_engine"), "google")
+        # un autre moteur déjà présent est conservé
+        p.write_text(json.dumps({"browser_search_engine": "qwant"}), encoding="utf-8")
+        self.assertEqual(Settings(p).get("browser_search_engine"), "qwant")
+        # après migration, un choix DuckDuckGo explicite n'est plus écrasé
+        st = Settings(p)
+        st.update({"browser_search_engine": "duckduckgo"})
+        self.assertEqual(Settings(p).get("browser_search_engine"), "duckduckgo")
+
     def test_keys_never_leave_the_server(self):
         self.call("POST", "/api/keys", {"provider": "openai", "key": "sk-secret-123456"})
         code, raw = self.call("GET", "/api/state")

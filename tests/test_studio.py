@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fakes import Fake, FakeCloudflare, FakeComfy, FakeImages, FakeWeb, png  # noqa: E402
 from test_core import Base, blob, text_of  # noqa: E402
 from jarvis_core import artifacts as art  # noqa: E402
-from jarvis_core.browser import Browser, BrowserError, Chromium, Reader, classify_input, read_html  # noqa: E402
+from jarvis_core.browser import SEARCH_PAGES, Browser, BrowserError, Chromium, Reader, classify_input, read_html  # noqa: E402
 from jarvis_core.webfetch import Wikipedia  # noqa: E402
 from jarvis_core.providers import REGISTRY  # noqa: E402
 from jarvis_core.server import App, serve  # noqa: E402
@@ -251,6 +251,26 @@ class BrowserTests(Base):
         self.assertEqual(classify_input("127.0.0.1:8080"), ("url", "http://127.0.0.1:8080"))
         self.assertEqual(classify_input("couple moteur treuil"), ("search", "couple moteur treuil"))
         self.assertEqual(classify_input(""), ("home", "jarvis:accueil"))
+
+    def test_search_engine_google_by_default(self):
+        # 0.9.1 : recherche de la barre d'adresse sur Google par défaut (mode Chromium),
+        # DuckDuckGo seulement si choisi dans Réglages > Navigateur.
+        self.assertEqual(next(iter(SEARCH_PAGES)), "google")
+        app = self.app()
+        self.assertEqual(app.settings.get("browser_search_engine"), "google")
+        self.assertEqual(app.browser.state()["search_engine"], "google")
+        urls = []
+        app.browser.navigate = lambda tid, target, push=True: urls.append(target) or {}
+        tab = app.browser.open()  # mode lecture : aucun onglet Chromium réel
+        app.browser.get(tab["id"]).engine = "chromium"
+        app.browser.search_in_tab(app.browser.get(tab["id"]), "recette crêpes")
+        self.assertEqual(urls[-1], "https://www.google.com/search?q=recette+cr%C3%AApes")
+        app.settings.update({"browser_search_engine": "duckduckgo"})
+        app.browser.search_in_tab(app.browser.get(tab["id"]), "recette crêpes")
+        self.assertEqual(urls[-1], "https://duckduckgo.com/?q=recette+cr%C3%AApes")
+        app.settings.update({"browser_search_engine": "inconnu"})
+        app.browser.search_in_tab(app.browser.get(tab["id"]), "test")
+        self.assertEqual(urls[-1], "https://www.google.com/search?q=test")  # repli Google
 
     def test_reader_sanitizes_and_keeps_structure(self):
         d = read_html(PAGE, "https://site.fr/treuil", lambda u: "/media/p?u=" + u)
