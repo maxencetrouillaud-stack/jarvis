@@ -25,7 +25,7 @@ from .images import ImageService, sniff
 from .missions import Missions
 from .workspace import EventBus, Workspace
 from .backup import Backups
-from .brain import ROUTES, Brain
+from .brain import Brain
 from .collect import KnowledgeService
 from .config import DEFAULT_PERSONALITY, Settings, data_dir
 from .hub import MODULES, Hub
@@ -142,7 +142,6 @@ class App:
             "version": __version__,
             "settings": self.settings.all(),
             "providers": self.brain.providers_state(),
-            "routes": ROUTES,
             "categories": mem.CATEGORIES,
             "kinds": mem.KINDS,
             "natures": mem.NATURES,

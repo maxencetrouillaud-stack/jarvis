@@ -664,6 +664,3 @@ def _title(prompt):
     t = re.sub(r"\s+", " ", t).strip(" .!?")
     return (t[:1].upper() + t[1:])[:80] or "Image"
 
-
-def to_json(o):
-    return json.dumps(o, ensure_ascii=False)

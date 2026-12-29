@@ -1,6 +1,6 @@
 """Mémoire vectorielle : index de voisinage approché, reclassement et regroupement.
 
-Bibliothèque standard uniquement (numpy est utilisé s'il est installé, sans être nécessaire).
+Bibliothèque standard uniquement.
 
 - Signatures binaires (hachage sensible à la localité, projections aléatoires creuses) : 62 bits par vecteur.
   Deux vecteurs proches ont des signatures proches (distance de Hamming faible). Une signature tient dans
@@ -18,11 +18,6 @@ import threading
 import zlib
 
 BITS = 62
-
-try:  # accélération facultative
-    import numpy as _np  # noqa: F401
-except ImportError:
-    _np = None
 
 _planes_cache = {}
 _proj_cache = {}

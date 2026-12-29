@@ -294,4 +294,3 @@ export function Indexing(c: Ctx) {
   </>);
 }
 
-export const hostOf = host;

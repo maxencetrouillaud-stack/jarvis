@@ -431,6 +431,3 @@ def handle(app, method, path, q, body):
 def sandbox_url(app, aid, version):
     return f"/sandbox/a/{aid}?v={version}&s={app.ws.sign(f'a{aid}')}"
 
-
-def to_json(o):
-    return json.dumps(o, ensure_ascii=False)

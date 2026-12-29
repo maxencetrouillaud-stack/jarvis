@@ -4,7 +4,7 @@ import { api, AppState } from "./api";
 import { ChatView } from "./chat";
 import { Icon, Orb, Phase, useToasts } from "./common";
 import { KnowledgeView } from "./knowledge";
-import { DashboardView, MemoryView, ModelsView, SettingsView, Setup } from "./panels";
+import { MemoryView, ModelsView, SettingsView, Setup } from "./panels";
 import { UpdateBanner } from "./update";
 import { SphereView } from "./sphere";
 import { ArtifactsView } from "./artifacts";
@@ -23,7 +23,6 @@ const VIEWS = [
   { id: "memory", label: "Mémoire", icon: "memory" },
   { id: "kb", label: "Connaissances", icon: "book" },
   { id: "models", label: "Modèles", icon: "models" },
-  { id: "dash", label: "Tableau de bord", icon: "dash" },
   { id: "settings", label: "Paramètres", icon: "settings" },
 ];
 
@@ -147,7 +146,6 @@ function App() {
               goResearch={() => { setKbTab({ tab: "research", n: Date.now() }); setView("kb"); }}
               ask={(text) => { setAsk({ text, n: Date.now() }); setView("chat"); }} toList={(o) => setMemMode({ list: true, ...o, n: Date.now() })} /></div>)}
         {view === "models" && <div className="view scroll"><ModelsView {...common} active /></div>}
-        {view === "dash" && <div className="view scroll"><DashboardView {...common} active phase={phase} /></div>}
         {view === "settings" && <div className="view scroll"><SettingsView {...common} active /></div>}
       </main>
       {setup && <Setup state={state} setState={setState} toast={push} onDone={() => setSetup(false)} />}

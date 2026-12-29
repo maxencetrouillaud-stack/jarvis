@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { UpdateSettings } from "./update";
 import { api, AppState, Backup, fmtBytes, fmtDate, Memory, Provider, Settings } from "./api";
-import { WorkspaceCard, WorkspaceSettings } from "./workspace_settings";
-import { Icon, ModelSelect, Orb, Phase, PHASE_LABEL, Toggle } from "./common";
+import { WorkspaceSettings } from "./workspace_settings";
+import { Icon, ModelSelect, Orb, Toggle } from "./common";
 import { frenchVoices, voiceSupport } from "./voice";
 
 interface P { state: AppState; active: boolean; setState: (s: AppState) => void; toast: (t: string, k?: string) => void; refreshState: () => void }
@@ -416,18 +416,6 @@ export function ModelsView({ state, setState, toast }: P) {
         <Toggle checked={s.milo_free_mode !== false} label="Mode gratuit : local + paliers gratuits seulement"
           hint="Activé par défaut : le mode Projet n'utilise que votre modèle Ollama local, Gemini Helium et Qwen gratuit (flash/turbo). Claude et ChatGPT sont en pause, jamais appelés, budget 0. Décochez quand vous aurez des crédits API pour réactiver le routage complet."
           onChange={(v) => patch({ milo_free_mode: v })} />
-        <Toggle checked={!!s.milo_legacy_auto_route} label="Ancien choix automatique selon la tâche (déconseillé)"
-          hint="Ancien mécanisme par mots-clés, désactivé par défaut : Milo calcule désormais ses décisions localement (panneau Projet Milo). Activez-le seulement si vous voulez retrouver l'ancien comportement dans le chat."
-          onChange={(v) => patch({ milo_legacy_auto_route: v })} />
-        {s.milo_legacy_auto_route && (
-          <div className="form routes">
-            {Object.entries(state.routes).map(([k, label]) => (
-              <label key={k}>{label}
-                <ModelSelect providers={state.providers} only={s.model_picker_providers} onlyModels={s.model_picker_only_models} value={s.routes[k] || ""} emptyLabel="Modèle par défaut"
-                  onChange={(v) => patch({ routes: { ...s.routes, [k]: v } })} className="select" /></label>
-            ))}
-          </div>
-        )}
       </div>
 
       <StrengthsCard toast={toast} patch={patch} />
@@ -446,96 +434,20 @@ export function ModelsView({ state, setState, toast }: P) {
   );
 }
 
-// ---------------------------------------------------------------- Tableau de bord
-const STRAT_NAME: Record<string, string> = { directe: "Réponse directe", contextuelle: "Avec contexte", approfondie: "Réflexion approfondie", "décomposée": "Décomposée en étapes" };
-
-function BrainCard({ active }: { active: boolean }) {
+// ---------------------------------------------------------------- Habitudes (recasées depuis l'ancien tableau de bord)
+function HabitsCard({ active }: { active: boolean }) {
   const [d, setD] = useState<any>(null);
-  const [open, setOpen] = useState<number | null>(null);
-  useEffect(() => { if (active) api("GET", "/api/brain?limit=12").then(setD).catch(() => {}); }, [active]);
+  useEffect(() => { if (active) api("GET", "/api/brain?limit=1").then(setD).catch(() => {}); }, [active]);
   if (!d) return null;
-  const st = d.stats, h = d.habits;
-  const maxS = Math.max(1, ...Object.values(st.by_strategy).map((x: any) => x.n));
+  const h = d.habits;
   const maxP = Math.max(1, ...Object.values(h.periods || {}).map((x: any) => x as number));
   return (
-    <div className="grid2">
-      <div className="card"><h3>Cerveau central</h3>
-        {st.runs === 0 ? <p className="muted small">Aucune réponse orchestrée pour l'instant : les chiffres apparaîtront après vos premières conversations.</p> : (<>
-          <p className="muted small">{st.runs} réponse{st.runs > 1 ? "s" : ""} pilotée{st.runs > 1 ? "s" : ""} · {st.calls} appel{st.calls > 1 ? "s" : ""} aux modèles · {st.steps} étape{st.steps > 1 ? "s" : ""} exécutée{st.steps > 1 ? "s" : ""} · durée moyenne {st.avg_s} s
-            {st.verified ? ` · ${st.verified} vérifiée${st.verified > 1 ? "s" : ""}, dont ${st.verified_ok} sans problème restant` : ""}{st.failed ? ` · ${st.failed} interrompue${st.failed > 1 ? "s" : ""} ou signalée${st.failed > 1 ? "s" : ""} par les contrôles` : ""}</p>
-          {Object.entries(st.by_strategy).sort((a: any, b: any) => b[1].n - a[1].n).map(([k, v]: any) => (
-            <div key={k} className="bar"><span>{STRAT_NAME[k] || k}</span><div><i style={{ width: `${(v.n / maxS) * 100}%` }} /></div><b>{v.n}</b></div>))}
-          <h4 className="sub">Dernières exécutions</h4>
-          <ul className="runs">{d.runs.map((r: any) => (
-            <li key={r.id}><button className="link" onClick={() => setOpen(open === r.id ? null : r.id)}>
-              <span className={`dot ${r.ok ? "ok" : "warn"}`} />{fmtDate(r.at)} — {STRAT_NAME[r.strategy] || r.strategy} · {r.complexity} · {r.calls} appel{r.calls > 1 ? "s" : ""} · {r.duration} s</button>
-              {open === r.id && <div className="run-detail">
-                <p><b>Objectif :</b> {r.trace.analysis?.objective}</p>
-                {r.title && <p className="muted small">Conversation « {r.title} » · modèle {r.model}</p>}
-                {(r.trace.steps || []).length > 0 && <ol>{r.trace.steps.map((x: any) => <li key={x.n}>{x.title} — {x.state}{x.note ? ` (${x.note})` : ""}</li>)}</ol>}
-                {(r.trace.controls || []).map((c: any, i: number) => <p key={i} className="muted small">Contrôle : {c.text}</p>)}
-                {r.trace.verify && <p className="muted small">Vérification : {r.trace.verify.checked ? (r.trace.verify.ok ? "aucun problème relevé" : `${r.trace.verify.problemes.length} problème(s)${r.trace.verify.corrected ? ", corrigé(s)" : ""}`) : r.trace.verify.note}</p>}
-                {r.trace.error && <p className="muted small">Erreur : {r.trace.error}</p>}
-              </div>}</li>))}</ul>
-        </>)}
-      </div>
-      <div className="card"><h3>Habitudes observées</h3>
-        <p className="muted small">Statistiques calculées sur vos {h.messages} derniers messages — pas des souvenirs, rien n'est deviné.
-          {h.enough ? " Ce résumé est transmis au modèle (désactivable dans Réglages › Cerveau central)." : ` Le résumé est établi à partir de ${h.min_messages} messages.`}</p>
-        {h.summary && <p className="habits-sum">{h.summary}</p>}
-        {h.messages > 0 && Object.entries(h.periods).map(([k, v]: any) => (
-          <div key={k} className="bar"><span>{k}</span><div><i style={{ width: `${(v / maxP) * 100}%` }} /></div><b>{v}</b></div>))}
-      </div>
-    </div>
-  );
-}
-
-export function DashboardView({ state, active, refreshState, phase }: P & { phase: Phase }) {
-  useEffect(() => { if (active) refreshState(); }, [active]);
-  const st = state.stats;
-  const maxCat = Math.max(1, ...Object.values(st.by_category));
-  const used = Object.entries(st.models_used).sort((a, b) => b[1] - a[1]);
-  const maxUsed = Math.max(1, ...used.map((u) => u[1]));
-  const online = state.providers.filter((p) => p.models.length);
-  return (
-    <div className="panel">
-      <header className="panel-head"><div><h2>Tableau de bord</h2>
-        <p className="muted">État réel du noyau — version {state.version}.</p></div></header>
-      <div className="dash-top">
-        <div className="card orb-card">
-          <Orb phase={phase} size={130} />
-          <div><b>{PHASE_LABEL[phase]}</b>
-            <p className="muted small">{online.length ? `${online.length} fournisseur(s) connecté(s) : ${online.map((p) => p.label).join(", ")}` : "Aucun fournisseur connecté"}</p></div>
-        </div>
-        <div className="tiles">
-          <div className="tile"><span>{st.conversations}</span>Conversations</div>
-          <div className="tile"><span>{st.messages}</span>Messages</div>
-          <div className="tile"><span>{st.memories}</span>Souvenirs</div>
-          <div className="tile"><span>{fmtBytes(st.db_bytes)}</span>Base locale</div>
-        </div>
-      </div>
-      <div className="grid2">
-        <div className="card"><h3>Mémoire par catégorie</h3>
-          {st.memories === 0 ? <p className="muted small">Aucun souvenir pour l'instant.</p> :
-            state.categories.filter((c) => st.by_category[c]).map((c) => (
-              <div key={c} className="bar"><span>{c}</span><div><i style={{ width: `${(st.by_category[c] / maxCat) * 100}%` }} /></div><b>{st.by_category[c]}</b></div>
-            ))}
-        </div>
-        <div className="card"><h3>Réponses par modèle</h3>
-          {used.length === 0 ? <p className="muted small">Aucune réponse pour l'instant.</p> :
-            used.map(([m, n]) => (
-              <div key={m} className="bar"><span title={m}>{m.split(":").slice(1).join(":")}</span><div><i style={{ width: `${(n / maxUsed) * 100}%` }} /></div><b>{n}</b></div>
-            ))}
-        </div>
-      </div>
-      <BrainCard active={active} />
-      <WorkspaceCard state={state} />
-      <div className="card"><h3>Où sont vos données</h3>
-        <p className="muted small">Tout est enregistré dans ce dossier de votre PC : <code>{state.data_dir}</code></p>
-        <p className="muted small">Clés API : {state.key_storage === "dpapi"
-          ? "chiffrées par Windows (DPAPI), lisibles uniquement depuis votre session Windows."
-          : "stockées dans un fichier réservé à votre compte (non chiffré sur ce système)."}</p>
-      </div>
+    <div className="card"><h3>Habitudes observées</h3>
+      <p className="muted small">Statistiques calculées sur vos {h.messages} derniers messages — pas des souvenirs, rien n'est deviné.
+        {h.enough ? " Ce résumé est transmis au modèle (désactivable ci-dessus, Réglages › Cerveau central)." : ` Le résumé est établi à partir de ${h.min_messages} messages.`}</p>
+      {h.summary && <p className="habits-sum">{h.summary}</p>}
+      {h.messages > 0 && Object.entries(h.periods).map(([k, v]: any) => (
+        <div key={k} className="bar"><span>{k}</span><div><i style={{ width: `${(v / maxP) * 100}%` }} /></div><b>{v}</b></div>))}
     </div>
   );
 }
@@ -603,7 +515,7 @@ export function SettingsView({ state, setState, toast, active }: P) {
 
       <div className="card">
         <h3>Cerveau central</h3>
-        <p className="muted small">Chaque demande est analysée (objectif, complexité, ressources utiles), puis traitée avec la stratégie la plus adaptée. Le détail est visible sous chaque réponse (« Détail ») et dans le tableau de bord.</p>
+        <p className="muted small">Chaque demande est analysée (objectif, complexité, ressources utiles), puis traitée avec la stratégie la plus adaptée. Le détail est visible sous chaque réponse (« Détail »).</p>
         <div className="form three">
           <label>Tâches complexes
             <select className="select" value={s.orchestrator_decompose} onChange={(e) => patch({ orchestrator_decompose: e.target.value })}>
@@ -636,6 +548,15 @@ export function SettingsView({ state, setState, toast, active }: P) {
       <UpdateSettings state={state} patch={patch} toast={toast} />
       <VoiceSettings state={state} patch={patch} toast={toast} />
       <AppsSettings state={state} patch={patch} toast={toast} active={active} />
+
+      <HabitsCard active={active} />
+
+      <div className="card"><h3>Où sont vos données</h3>
+        <p className="muted small">Tout est enregistré dans ce dossier de votre PC : <code>{state.data_dir}</code></p>
+        <p className="muted small">Clés API : {state.key_storage === "dpapi"
+          ? "chiffrées par Windows (DPAPI), lisibles uniquement depuis votre session Windows."
+          : "stockées dans un fichier réservé à votre compte (non chiffré sur ce système)."}</p>
+      </div>
 
       <div className="card">
         <div className="row"><h3>Sauvegardes</h3><span className="grow" />
@@ -800,7 +721,7 @@ export function Setup({ state, setState, toast, onDone }: { state: AppState; set
   const [step, setStep] = useState(0);
   const [name, setName] = useState(state.settings.assistant_name);
   const [user, setUser] = useState("");
-  const [pid, setPid] = useState("anthropic");
+  const [pid, setPid] = useState("ollama");
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const p = state.providers.find((x) => x.id === pid)!;
@@ -841,7 +762,7 @@ export function Setup({ state, setState, toast, onDone }: { state: AppState; set
           <h2>Connecter un premier modèle</h2>
           <p className="muted">{name || "Milo"} a besoin d'au moins un modèle pour répondre. Vous pourrez en ajouter d'autres dans l'onglet Modèles.</p>
           <div className="seg">
-            {state.providers.map((x) => (
+            {[...state.providers].sort((a, b) => (a.id === "ollama" ? -1 : b.id === "ollama" ? 1 : 0)).map((x) => (
               <button key={x.id} className={x.id === pid ? "on" : ""} onClick={() => { setPid(x.id); setKey(""); }}>
                 {x.label.split(" (")[0]}{x.models.length ? " ✓" : ""}</button>
             ))}

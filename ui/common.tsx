@@ -32,7 +32,6 @@ const PATHS: Record<string, string> = {
   chat: "M4 5h16v11H9l-5 4z",
   memory: "M12 3a4 4 0 0 0-4 4v1a3 3 0 0 0-2 5 3 3 0 0 0 2 5 4 4 0 0 0 8 0 3 3 0 0 0 2-5 3 3 0 0 0-2-5V7a4 4 0 0 0-4-4zM12 3v18",
   models: "M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10",
-  dash: "M4 13h6V4H4zM14 20h6V4h-6zM4 20h6v-4H4z",
   settings: "M4 7h10M18 7h2M4 17h4M12 17h8M16 4v6M10 14v6",
   plus: "M12 5v14M5 12h14",
   send: "M5 12h14M13 6l6 6-6 6",
@@ -70,8 +69,6 @@ const PATHS: Record<string, string> = {
   panel: "M4 4h16v16H4zM14 4v16",
   external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
   sparkle: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z",
-  play: "M7 5v14l11-7z",
-  pause: "M8 5v14M16 5v14",
   shield: "M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z",
 };
 

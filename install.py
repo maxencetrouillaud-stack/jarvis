@@ -24,6 +24,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+# Constantes dupliquées volontairement : en mode --from-github, l'installateur
+# tourne seul, avant que jarvis_core/updater.py soit téléchargé.
 REPO = "maxencetrouillaud-stack/jarvis"
 RAW = "https://raw.githubusercontent.com/{repo}/{ref}/{path}"
 HERE = Path(__file__).resolve().parent
