@@ -15,6 +15,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .tls import friendly_error, https_opener
+
 TIMEOUT = 120
 
 
@@ -26,7 +28,7 @@ def _opener(url: str):
     host = urllib.parse.urlparse(url).hostname or ""
     if host in ("127.0.0.1", "localhost", "::1"):
         return urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    return urllib.request.build_opener()
+    return https_opener()
 
 
 def _request(url, headers=None, body=None, timeout=TIMEOUT):
@@ -47,7 +49,7 @@ def _request(url, headers=None, body=None, timeout=TIMEOUT):
             pass
         raise ProviderError(f"HTTP {e.code} — {msg[:500]}") from None
     except urllib.error.URLError as e:
-        raise ProviderError(f"Connexion impossible ({e.reason})") from None
+        raise ProviderError(friendly_error(e, "La connexion au fournisseur")) from None
     except (TimeoutError, OSError) as e:
         raise ProviderError(f"Connexion impossible ({e})") from None
 

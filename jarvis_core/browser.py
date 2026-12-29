@@ -295,6 +295,28 @@ class Chromium:
 
     CHANNEL_LABELS = {"msedge": "Microsoft Edge", "chrome": "Google Chrome", "chromium": "Chromium"}
 
+    @staticmethod
+    def system_browser(channel):
+        """Edge/Chrome déjà installé sur le PC (chemin de l'exécutable), ou None.
+        Milo l'utilise tel quel : aucun téléchargement de Chromium nécessaire.
+        Le profil piloté reste celui de Milo, séparé du profil personnel :
+        Milo ne lit ni ne copie les cookies ou mots de passe du navigateur habituel."""
+        import shutil
+        rel = {"msedge": "Microsoft/Edge/Application/msedge.exe",
+               "chrome": "Google/Chrome/Application/chrome.exe"}.get(channel)
+        if rel and sys.platform == "win32":
+            for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"),
+                         os.environ.get("LOCALAPPDATA")):
+                if base and (Path(base) / rel).exists():
+                    return str(Path(base) / rel)
+            return None
+        names = {"msedge": ("microsoft-edge", "microsoft-edge-stable"),
+                 "chrome": ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")}
+        for name in names.get(channel, ()):
+            if found := shutil.which(name):
+                return found
+        return None
+
     def status(self):
         """État honnête du moteur : « prêt » seulement après un lancement réel réussi.
         Playwright importable ne prouve pas qu'Edge/Chrome/Chromium démarre sur ce PC."""
@@ -335,19 +357,34 @@ class Chromium:
         pref = self.settings.get("browser_chromium_channel", "auto")
         order = [pref] if pref not in ("", "auto") else (["msedge", "chrome", "chromium"] if sys.platform == "win32"
                                                          else ["chromium", "chrome", "msedge"])
-        last = None
+        errors = []
         for ch in order:
-            try:
-                kw = {} if ch == "chromium" else {"channel": ch}
-                ctx = p.chromium.launch_persistent_context(
-                    str(prof / ch), headless=not self.headed,
-                    viewport=None if self.headed else {"width": 1280, "height": 800},
-                    accept_downloads=True, locale="fr-FR", **kw)
-                self.channel = ch
-                return ctx
-            except Exception as e:
-                last = e
-        raise BrowserError(f"Aucun navigateur Chromium utilisable ({str(last).splitlines()[0][:200] if last else ''})")
+            # D'abord le navigateur déjà installé sur le PC (Edge sous Windows) :
+            # aucun téléchargement. Le Chromium de Playwright n'est qu'un dernier recours.
+            attempts = []
+            if ch != "chromium":
+                attempts.append({"channel": ch})
+                exe = self.system_browser(ch)
+                if exe:
+                    attempts.append({"executable_path": exe})
+            else:
+                attempts.append({})
+            for kw in attempts:
+                try:
+                    ctx = p.chromium.launch_persistent_context(
+                        str(prof / ch), headless=not self.headed,
+                        viewport=None if self.headed else {"width": 1280, "height": 800},
+                        accept_downloads=True, locale="fr-FR", **kw)
+                    self.channel = ch
+                    return ctx
+                except Exception as e:
+                    errors.append(f"{self.CHANNEL_LABELS.get(ch, ch)} : {str(e).splitlines()[0][:160]}")
+        raise BrowserError(
+            "Le navigateur internet n'a pas démarré sur ce PC. Milo a essayé Edge et Chrome "
+            "déjà installés, sans rien télécharger. Fermez les fenêtres Edge/Chrome ouvertes "
+            "par Milo, puis cliquez « Tester le navigateur » pour réessayer ; le mode lecture "
+            "et « Ouvrir dans mon navigateur » fonctionnent en attendant. "
+            f"(détail : {' ; '.join(errors)[:300]})")
 
     def _loop(self):
         try:
@@ -616,8 +653,8 @@ class Browser:
             self.navigate(tab.id, target)
         else:
             self._show_home(tab)
-        if fallback and not tab.error:
-            tab.error = fallback
+        if fallback:
+            tab.error = fallback + (f" Page de repli en mode lecture : {tab.error}" if tab.error else "")
             self._publish(tab, "erreur")
         return tab.view(full=True)
 
@@ -662,13 +699,20 @@ class Browser:
                             "reste dans le profil de Milo, sur ce PC.")}
 
     def test_chromium(self, url="https://example.com"):
-        """Vérification réelle, sur clic de l'utilisateur : lancer le navigateur et ouvrir une vraie page."""
+        """Vérification réelle, sur clic de l'utilisateur : lancer le navigateur du PC
+        (Edge/Chrome déjà installé, aucun téléchargement) et ouvrir une vraie page.
+        Si le navigateur ne démarre pas, le message dit cette cause-là, pas l'erreur
+        du mode lecture de repli."""
         view = self.open(url, "chromium")
         ok = view["engine"] == "chromium" and not view["error"] and view["kind"] == "page"
-        return {"ok": ok, "tab": view, "engines": self.engines(),
-                "message": (f"Navigateur internet prêt et vérifié ({self.chromium.status()['channel_label'] or 'Chromium'}) : "
-                            f"« {view['title']} » est ouverte dans l'onglet Navigateur." if ok else
-                            view["error"] or "Le navigateur Chromium n'a pas pu ouvrir la page de test.")}
+        if ok:
+            message = (f"Navigateur internet prêt et vérifié ({self.chromium.status()['channel_label'] or 'Chromium'}) : "
+                       f"« {view['title']} » est ouverte dans l'onglet Navigateur.")
+        elif view["engine"] != "chromium":
+            message = self.chromium.error or view["error"] or "Le navigateur internet n'a pas démarré sur ce PC."
+        else:
+            message = view["error"] or "Le navigateur a démarré mais n'a pas pu ouvrir la page de test."
+        return {"ok": ok, "tab": view, "engines": self.engines(), "message": message}
 
     def _close_nolock(self, tid):
         t = self.tabs.pop(tid, None)
@@ -953,8 +997,12 @@ class Browser:
             return self.install_view()
         py = Path(sys.executable)
         cons = py.with_name("python.exe") if py.name.lower() == "pythonw.exe" else py
-        cmds = self._install_cmds or [[str(cons), "-m", "pip", "install", "--user", "--upgrade", "playwright"]]
-        if not self._install_cmds and sys.platform != "win32":
+        cmds = self._install_cmds or [[str(cons), "-m", "pip", "install", "--user", "--upgrade",
+                                       "playwright", "certifi", "truststore"]]
+        # Sous Windows, Edge est déjà là : aucun téléchargement de Chromium.
+        # Ailleurs, seulement si ni Chrome ni Chromium ne sont installés.
+        if not self._install_cmds and sys.platform != "win32" and not (
+                Chromium.system_browser("chrome") or Chromium.system_browser("msedge")):
             cmds.append([str(cons), "-m", "playwright", "install", "chromium"])
         self.install = {"state": "en cours", "log": [], "started": time.time()}
 

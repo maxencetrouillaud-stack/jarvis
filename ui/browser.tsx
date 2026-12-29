@@ -267,16 +267,16 @@ export function BrowserView({ toast, active, openUrl, openSide, askJarvis, goSet
               {downloads.map((d) => <div key={d.id} className="bitem"><b>{d.title}</b><i>{fmtBytes(d.bytes)} · {fmtDate(d.created)} · {d.meta?.saved_to}</i></div>)}</>}
             {side === "pagesia" && <><h4>Pages IA</h4>
               <p className="muted small">{aiPages?.note || "Une page par IA. Connectez-vous une fois à chaque compte : la session reste sur ce PC. Milo ne voit ni ne stocke aucun mot de passe et n'envoie jamais rien tout seul."}</p>
-              <div className="notice info slim"><Icon name="shield" size={15} /><span>Pour vous connecter dans Milo même, cliquez « Se connecter dans Milo » : une vraie fenêtre Edge/Chrome s'ouvre sur votre PC avec le profil de Milo, vous vous connectez vous-même, et la session reste ensuite dans Milo. Google refuse parfois la connexion dans le navigateur intégré invisible (« pas assez sécurisé ») ; s'il bloque encore, le secours est « Ouvrir dans mon navigateur ».</span></div>
+              <div className="notice info slim"><Icon name="shield" size={15} /><span>Le plus simple : « Ouvrir dans mon navigateur » ouvre la page dans votre Edge habituel, là où vous êtes déjà connecté à vos IA (gardez votre onglet Edge pour ça). Milo ne prend ni vos cookies ni vos mots de passe et ne pilote pas votre Edge en cachette : il prépare le prompt, vous l'envoyez vous-même dans Edge, puis vous collez le résultat dans Milo. « Se connecter dans Milo » reste possible : une vraie fenêtre s'ouvre avec le profil séparé de Milo.</span></div>
               {(aiPages?.pages || []).map((pg: any) => (
                 <div key={pg.id} className="bitem" title={pg.url}>
                   <b>{pg.label}</b><i>{pg.url.replace(/^https:\/\//, "")}</i>
                   <span className="row small">
-                    <button className="btn primary" onClick={() => connectInMilo(pg.url)}>Se connecter dans Milo</button>
+                    <button className="btn primary" onClick={() => window.open(pg.url, "_blank", "noopener")}>Ouvrir dans mon navigateur (déjà connecté)</button>
+                    <button className="btn" onClick={() => connectInMilo(pg.url)}>Se connecter dans Milo</button>
                     <button className="btn" onClick={() => newTab(pg.url, "chromium")}>Ouvrir dans Milo</button>
-                    <button className="btn" onClick={() => window.open(pg.url, "_blank", "noopener")}>Ouvrir dans mon navigateur</button>
                   </span>
-                  {pg.prefer_system_browser && <i>Google : « Se connecter dans Milo » ouvre une vraie fenêtre visible avec le profil de Milo. Si Google bloque encore, secours : « Ouvrir dans mon navigateur ».</i>}
+                  {pg.prefer_system_browser && <i>Google bloque souvent la connexion dans un navigateur piloté (« pas assez sécurisé ») : utilisez votre Edge habituel, déjà connecté.</i>}
                 </div>))}
               <h4>Ajouter une autre IA</h4>
               <label>Nom<input className="input" value={newPage.label} placeholder="Ex. Mistral"

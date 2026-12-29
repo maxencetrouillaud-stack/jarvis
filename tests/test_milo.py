@@ -946,12 +946,14 @@ class MiloAiPagesImportTest(unittest.TestCase):
             def __exit__(self, *a): return False
             def read(self, n=-1): return payload
         import jarvis_core.milo as milo_mod
-        original = milo_mod.urllib.request.urlopen
-        milo_mod.urllib.request.urlopen = lambda req, timeout=30: FakeResp()
+        class FakeOpener:
+            def open(self, req, timeout=30): return FakeResp()
+        original = milo_mod.https_opener
+        milo_mod.https_opener = lambda *a: FakeOpener()
         try:
             project = self.milo.import_project(github_url="https://github.com/maxence/mon-projet")
         finally:
-            milo_mod.urllib.request.urlopen = original
+            milo_mod.https_opener = original
         self.assertEqual(project["import_source"], "GitHub maxence/mon-projet")
         self.assertIn("README.md", project["imported_files"])
 

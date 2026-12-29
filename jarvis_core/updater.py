@@ -22,6 +22,7 @@ import urllib.request
 from pathlib import Path
 
 from . import __version__
+from .tls import friendly_error, https_opener
 
 DEFAULT_REPO = "maxencetrouillaud-stack/jarvis"
 RAW = "https://raw.githubusercontent.com/{repo}/{ref}/{path}"
@@ -75,7 +76,7 @@ class Updater:
         self.settings = settings
         self.app_dir = Path(app_dir or Path(__file__).resolve().parent.parent)
         self.raw = raw
-        self.opener = opener or urllib.request.build_opener()
+        self.opener = opener or https_opener()
         self.lock = threading.Lock()
         self.state = {"current": __version__, "available": None, "notes": "", "checked": None, "error": "",
                       "busy": "", "progress": "", "installed": None, "changes": 0, "bytes": 0}
@@ -120,7 +121,7 @@ class Updater:
                 raise UpdateError("Aucune version publiée trouvée sur le dépôt de mise à jour") from None
             raise UpdateError(f"Serveur de mise à jour : erreur {e.code}") from None
         except (urllib.error.URLError, OSError) as e:
-            raise UpdateError(f"Pas de connexion au serveur de mise à jour ({getattr(e, 'reason', e)})") from None
+            raise UpdateError(friendly_error(e, "La connexion au serveur de mise à jour")) from None
 
     def check(self):
         """Lit la dernière version publiée. -> info()"""

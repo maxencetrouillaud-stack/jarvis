@@ -41,6 +41,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, quote
 
+from .tls import https_opener
+
 # ---------------------------------------------------------------- types de tâches
 TASK_TYPES = {
     "architecture": "Architecture et cadrage",
@@ -551,16 +553,17 @@ class Milo:
         for page in pages:
             page["prefer_system_browser"] = self._prefer_system_browser(page)
         return {"pages": pages,
-                "note": "Connectez-vous une fois à chaque compte dans sa page : la session "
-                        "reste sur ce PC. Milo ne voit ni ne stocke aucun mot de passe, et "
-                        "n'envoie jamais rien tout seul : il prépare le prompt, vous décidez "
-                        "d'envoyer. Pour Gemini/Google, cliquez « Se connecter dans "
-                        "Milo » : une vraie fenêtre de navigateur s'ouvre sur votre PC "
-                        "avec le profil de Milo, vous vous connectez vous-même, et la "
-                        "session reste ensuite dans Milo. Google refuse parfois la "
-                        "connexion dans le navigateur intégré invisible (« pas assez "
-                        "sécurisé ») ; s'il bloque encore dans la fenêtre visible, le "
-                        "secours est « Ouvrir dans mon navigateur »."}
+                "note": "Le plus simple : « Ouvrir dans mon navigateur » ouvre la page "
+                        "dans votre Edge habituel, là où vous êtes déjà connecté à vos "
+                        "IA. Milo ne prend ni vos cookies ni votre mot de passe et ne "
+                        "pilote pas votre Edge en cachette : il prépare le prompt, vous "
+                        "l'envoyez vous-même dans Edge, puis vous collez le résultat "
+                        "dans Milo. « Se connecter dans Milo » reste possible : une "
+                        "vraie fenêtre s'ouvre avec le profil séparé de Milo, vous vous "
+                        "connectez vous-même, et la session reste ensuite dans Milo. "
+                        "Google refuse souvent la connexion dans un navigateur piloté "
+                        "(« pas assez sécurisé ») : dans ce cas, votre Edge déjà "
+                        "connecté est la solution."}
 
     def add_ai_page(self, label, url):
         page = self._clean_ai_page(label, url)
@@ -806,7 +809,7 @@ class Milo:
         archive = f"https://codeload.github.com/{quote(owner)}/{quote(repo)}/zip/HEAD"
         req = urllib.request.Request(archive, headers={"User-Agent": "Milo"})
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with https_opener().open(req, timeout=30) as r:
                 data = r.read(25 * 1024 * 1024 + 1)
         except Exception as e:
             raise ValueError(f"Dépôt GitHub inaccessible ({str(e)[:140]}). "
