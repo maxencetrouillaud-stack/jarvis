@@ -1,7 +1,7 @@
 {
  "app": "jarvis",
  "version": "1.9.8",
- "notes": "Milo 1.9.8 : réponses Edge gardées entières (plafond énorme 1 000 000 de caractères, jamais de troncature silencieuse) ; HTML incomplet signalé au lieu d'un site cassé présenté comme jouable ; jeu jouable directement dans l'aperçu Milo (bouton Jouer, focus clavier) comme un artefact Claude.",
+ "notes": "Milo 1.9.8 : réponses Edge entières, pause par IA, site final intact et Réparer",
  "published": "2026-12-29",
  "files": {
   "Installer Jarvis.bat": {
@@ -13,8 +13,8 @@
    "size": 426
   },
   "README.md": {
-   "sha256": "fb331943cbd90bd16a384c1f6c255871fa3f27b4a2d23da4d98fb9965bae07c4",
-   "size": 20039
+   "sha256": "6a40661e6c1ed8cf622b50ea43fdfdaa9992320d86de6e45f49bd67e32fcac8e",
+   "size": 20982
   },
   "install.ps1": {
    "sha256": "0b6372d629e8c0604269d3b0a7d7fd02fc5d3aef45e1660dfda4ba82ed5a29cc",
@@ -57,8 +57,8 @@
    "size": 181915
   },
   "jarvis_core/config.py": {
-   "sha256": "af8d34289220b4788e746ccb9c1994b591e5884bc4040802c3a2aa0423941efb",
-   "size": 10222
+   "sha256": "82fe82c8ecc9abcae9f0f2b6f72e0392e34590719881cb63fc41363ef95f8147",
+   "size": 10375
   },
   "jarvis_core/extract.py": {
    "sha256": "7ac46c5bd0c96ffb14413a956bc0ad3facbde780c96c4712162c504804f02a07",
@@ -81,12 +81,12 @@
    "size": 35615
   },
   "jarvis_core/milo.py": {
-   "sha256": "195414e389bb4d35c5f91825ce2279e8f0db6442a98c9e2af6745fe7bbbb0400",
-   "size": 170802
+   "sha256": "f121c52d81c376ff5bcbbc950d55b286cac431c73d13986f7db02a289b2cce2b",
+   "size": 178786
   },
   "jarvis_core/milo_api.py": {
-   "sha256": "66229eb531a28f06f8dd6397d1e0565841f33f774546b4ffad08d9d609a0861c",
-   "size": 12910
+   "sha256": "c7d6f0902ef12e7aeb03e38915ed6b9b9db36768b448e7674004db70ea626586",
+   "size": 13365
   },
   "jarvis_core/providers.py": {
    "sha256": "d4ce314c2b1a311f59ce63271c0cbe3e6877d525b82350b74a4b4ec86020ee34",
@@ -145,8 +145,8 @@
    "size": 30547
   },
   "tests/test_milo.py": {
-   "sha256": "21173413721343cecbe43477e3484d938ce8234b2f0a29299665a286af54105a",
-   "size": 103554
+   "sha256": "01b433af3cbdda7c34f6b214efeb7300ba675902097a62ec17d6484b2d88fa59",
+   "size": 110400
   },
   "tests/test_studio.py": {
    "sha256": "0e040dbab04b015ccce849468519c1696482354405f2a82aaa7c1247ae61eddc",
@@ -165,8 +165,8 @@
    "size": 1094
   },
   "ui/api.ts": {
-   "sha256": "ce219ab0acd374c3c730a964788130110d735ceba5723d4594d7a48b23906b40",
-   "size": 5359
+   "sha256": "4c65d7c3350e7db8716c25cd32abf137901adbf6960550aa79e8c83fabcd8db0",
+   "size": 5393
   },
   "ui/browser.tsx": {
    "sha256": "8720ef71cb6dba4fd6bed35d98bb760940854cd9fa459e51db6e918b2f06bb46",
@@ -185,12 +185,12 @@
    "size": 14447
   },
   "ui/milo.tsx": {
-   "sha256": "d48ffa2b26d252e25bc7bf88601785ceaa81299de259abc603f70b1085b0f859",
-   "size": 37078
+   "sha256": "812eb78d890df46a9feb547deb489cc6fb7e767ed3c5e0fd1fad8f50d6515710",
+   "size": 37561
   },
   "ui/panels.tsx": {
-   "sha256": "032df9c89de0cea7025f2163ee358f211e4acef2cb10807062448ae8d283adbd",
-   "size": 49947
+   "sha256": "f243629dcaa8043302390272c9032189908b54a1895ed82fb94d7d2e42a88fd5",
+   "size": 50931
   },
   "ui/studio.tsx": {
    "sha256": "bf5060b3fa8ec007e5f58842bafa2ec74c95e2ea8ff70062c7e1527823dc7129",
@@ -213,8 +213,8 @@
    "size": 46561
   },
   "web/app.js": {
-   "sha256": "22c3d1bc688409bfce1887a5fb8769667a8bab897430247e8dbbbb2e3edcb176",
-   "size": 456630
+   "sha256": "24cafdce8a7d5ee89a24966ec1757609d9cb81792c0522629fe582063386c7a6",
+   "size": 457775
   },
   "web/extension/background.js": {
    "sha256": "17996f59673b70049d5fde08f095487f1ba35e9b409a995bc6aa4694e563ff20",
@@ -261,5 +261,5 @@
    "size": 991
   }
  },
- "ref": "a09d4c056db4adcd2b96c3235fa6168761273bdf"
+ "ref": "04aa5bbe7ccd187eb54f11484b23a506dcb197f1"
 }
