@@ -1923,3 +1923,58 @@ class MiloEdgeLongResult198Test(unittest.TestCase):
                                / "web/extension/manifest.json")
                               .read_text(encoding="utf-8"))
         self.assertEqual(manifest["version"], "1.9.8")
+
+
+class MiloPausedProvider198Test(unittest.TestCase):
+    """1.9.8 : pause par IA. Plus de tokens Claude -> zéro tâche Claude,
+    ni API ni Page Edge ; cadrage/revue réattribués en gratuit."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name)
+        self.settings = Settings(home / "settings.json")
+        self.milo = Milo(self.settings, SecretStore(home / "keys.json"),
+                         FakeBrain(FREE_MODELS), home)
+        self.milo.edge_token(create=True)
+        self.milo.edge_poll(0)
+        self.assertTrue(self.milo.edge_status()["connected"])
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    IDEA = ("Crée une application complète avec interface design, image de logo, "
+            "rédige la documentation et le code, architecture complexe et revue critique")
+
+    def _assert_no_claude(self, plan):
+        self.assertEqual(plan["paused_providers"], ["anthropic"])
+        self.assertEqual(plan["estimate_usd"], 0.0)
+        for t in plan["tasks"]:
+            self.assertNotEqual(t["provider"], "anthropic", t)
+            self.assertTrue(all(c["provider"] != "anthropic" for c in t["candidates"]), t)
+            self.assertIn("Claude en pause", t["why"])
+        by_type = {t["type"]: t for t in plan["tasks"]}
+        # Cadrage et revue réattribués (local ou gratuite), jamais Claude.
+        for type_ in ("architecture", "review"):
+            self.assertIn(by_type[type_]["provider"],
+                          ("ollama", "gemini", "qwen", "openai"))
+
+    def test_setting_pause_claude(self):
+        self.settings.update({"milo_paused_providers": ["anthropic"]})
+        self._assert_no_claude(self.milo.plan(self.IDEA))
+
+    def test_sans_claude_in_idea(self):
+        self._assert_no_claude(self.milo.plan(
+            "Test via Edge sans Claude (pas de tokens) : " + self.IDEA))
+        self._assert_no_claude(self.milo.plan(
+            "Je n'ai plus de tokens Claude, " + self.IDEA))
+        # Sans la phrase et sans réglage, Claude reste disponible via Edge.
+        plan = self.milo.plan(self.IDEA)
+        self.assertEqual(plan["paused_providers"], [])
+        self.assertTrue(any(t["provider"] == "anthropic" for t in plan["tasks"]))
+
+    def test_ui_pause_toggle(self):
+        root = Path(__file__).resolve().parent.parent
+        panels = (root / "ui/panels.tsx").read_text(encoding="utf-8")
+        self.assertIn("Mettre ${label} en pause", panels)
+        self.assertIn("milo_paused_providers", panels)
+        self.assertIn("sans Claude", panels)

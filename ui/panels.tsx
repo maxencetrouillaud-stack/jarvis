@@ -418,6 +418,16 @@ export function ModelsView({ state, setState, toast }: P) {
         <Toggle checked={s.milo_edge_pages_free !== false} label="Utiliser les pages Edge en mode gratuit"
           hint="Activé par défaut : quand le connecteur Edge est appairé et connecté, Milo répartit aussi vers Claude, ChatGPT, Gemini et Qwen via leurs pages déjà connectées dans Edge (tes abonnements, coût API 0), selon leurs points forts. Milo remplit le prompt, tu cliques Envoyer. Sans Edge, repli API gratuite et local."
           onChange={(v) => patch({ milo_edge_pages_free: v })} />
+        {([["anthropic", "Claude"], ["openai", "ChatGPT"], ["gemini", "Gemini"], ["qwen", "Qwen"]] as const).map(([pid, label]) => (
+          <Toggle key={pid} checked={(s.milo_paused_providers || []).includes(pid)}
+            label={`Mettre ${label} en pause`}
+            hint={pid === "anthropic"
+              ? "Plus de tokens Claude ? Active ceci : Milo ne donnera plus aucune tâche à Claude, ni API ni page Edge. Le cadrage et la revue partiront vers ton modèle local ou la meilleure IA gratuite. Désactive quand tes tokens reviennent. Astuce : écrire « sans Claude » dans un projet l'exclut aussi, juste pour ce projet."
+              : `Milo ne donnera plus aucune tâche à ${label}, ni API ni page Edge, jusqu'à ce que tu désactives.`}
+            onChange={(v) => patch({ milo_paused_providers: v
+              ? [...new Set([...(s.milo_paused_providers || []), pid])]
+              : (s.milo_paused_providers || []).filter((p) => p !== pid) })} />
+        ))}
       </div>
 
       <StrengthsCard toast={toast} patch={patch} />

@@ -6,7 +6,7 @@ export interface Provider {
 }
 export interface Settings {
   assistant_name: string; user_name: string; personality: string; default_model: string;
-  model_picker_providers?: string[]; model_picker_only_models?: Record<string, string[]>; milo_free_mode?: boolean; milo_edge_pages_free?: boolean; milo_strengths?: Record<string, any>; milo_remote_enabled?: boolean; milo_remote_bind?: string; milo_remote_port?: number;
+  model_picker_providers?: string[]; model_picker_only_models?: Record<string, string[]>; milo_free_mode?: boolean; milo_edge_pages_free?: boolean; milo_paused_providers?: string[]; milo_strengths?: Record<string, any>; milo_remote_enabled?: boolean; milo_remote_bind?: string; milo_remote_port?: number;
   utility_model: string; embedding_model: string;
   memory_auto_extract: boolean; memory_top_k: number; search_past_conversations: boolean;
   temperature: number; max_tokens: number; backup_keep: number;

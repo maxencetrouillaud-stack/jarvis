@@ -235,6 +235,14 @@ HTML incomplet (pas de `</html>`) est signalé dans le résultat final au
 lieu d'être présenté comme un site jouable. Après la mise à jour,
 rechargez l'extension dans `edge://extensions`.
 
+**Mettre une IA en pause (1.9.8)** : plus de tokens Claude ? Dans
+Modèles, activez « Mettre Claude en pause » (idem ChatGPT, Gemini,
+Qwen) : Milo ne lui donne plus aucune tâche, ni API ni page Edge, et le
+cadrage/la revue partent vers le modèle local ou la meilleure IA
+gratuite. Désactivez quand les tokens reviennent. Écrire « sans
+Claude » ou « pas de tokens Claude » dans l'idée d'un projet l'exclut
+aussi, juste pour ce projet.
+
 ## Chat, voix et mémoire
 
 - **Choix manuels simplifiés** : dans les listes de modèles, uniquement votre

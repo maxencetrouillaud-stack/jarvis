@@ -506,6 +506,26 @@ class Milo:
         """Réglage « utiliser les pages Edge en mode gratuit » (défaut : oui)."""
         return self.settings.get("milo_edge_pages_free", True) is not False
 
+    # 1.9.8 : pause par IA. Maxence n'a plus de tokens Claude et ne veut
+    # plus voir Claude en cadrage/revue de chaque projet. Réglage durable
+    # « Mettre Claude en pause » (Modèles, un clic, réversible quand les
+    # tokens reviennent) + détection dans l'idée (« sans Claude », « pas
+    # de tokens Claude »…) qui exclut l'IA pour ce projet même sans réglage.
+    _PAUSE_NAMES = {"anthropic": r"claude", "openai": r"chatgpt|chat gpt",
+                    "gemini": r"gemini", "qwen": r"qwen"}
+
+    def paused_providers(self, idea=""):
+        paused = {str(p) for p in (self.settings.get("milo_paused_providers") or [])
+                  if str(p) in PROVIDER_LABELS}
+        text = (idea or "").lower()
+        for pid, name in self._PAUSE_NAMES.items():
+            if re.search(rf"\b(sans|pas de|plus de|aucun|enlever|enlève|enleve|retirer|retire|"
+                         rf"exclure|exclus|ne pas utiliser|n'utilise pas)\b[^.;]{{0,30}}\b({name})\b", text) \
+                    or re.search(rf"\b({name})\b[^.;]{{0,20}}\ben pause\b", text) \
+                    or re.search(rf"\b(pas|plus) de tokens?\b[^.;]{{0,20}}\b({name})\b", text):
+                paused.add(pid)
+        return paused
+
     def edge_pages_active(self):
         """Pages Edge utilisables pour la répartition : réglage activé ET
         extension appairée et connectée (vue récemment par le pont local)."""
@@ -783,7 +803,8 @@ class Milo:
             return acc
         return next((a for a in accounts if a["is_default"]), accounts[0] if accounts else None)
 
-    def _page_candidates(self, task_type, learned, difficulty="moyenne", edge_active=False):
+    def _page_candidates(self, task_type, learned, difficulty="moyenne", edge_active=False,
+                         excluded=frozenset()):
         """Candidats « page IA » : envoi par Maxence, coût API 0.
 
         Sans Edge : pénalité d'effort, une page ne remplace l'API gratuite
@@ -805,6 +826,8 @@ class Milo:
                 continue  # une tâche par IA ; le compte se choisit au clic
             seen_providers.add(page["provider"])
             pid = page["provider"]
+            if pid in excluded:
+                continue  # IA en pause : aucune tâche, ni API ni Page Edge
             if pid not in fiches:
                 continue
             strength = float(fiches[pid]["scores"].get(task_type, 5))
@@ -1673,7 +1696,8 @@ class Milo:
                 return {"reset": True, "archive": archive.name}
             return {"reset": True, "archive": ""}
 
-    def _rank_providers(self, task_type, difficulty, avail, prices, learned, min_tier=None):
+    def _rank_providers(self, task_type, difficulty, avail, prices, learned, min_tier=None,
+                        excluded=frozenset()):
         """Classe les IA disponibles pour un type de tâche, de la meilleure à la moins bonne.
 
         Score = point fort de la fiche (note /10 × 10) + petite prime de
@@ -1696,6 +1720,8 @@ class Milo:
             (FREE_ROUTING if free else DEFAULT_ROUTING).get(task_type, []))}
         ranked = []
         for pid in pool:
+            if pid in excluded:
+                continue  # IA en pause : aucune tâche, ni API ni Page Edge
             models = avail.get(pid, [])
             if free:
                 models = free_models(pid, models)
@@ -1878,7 +1904,7 @@ class Milo:
         return project
 
     # ------------------------------------------------------------------ planification
-    def plan(self, idea):
+    def plan(self, idea, extra_paused=()):
         """Plan local (Ollama ou règles) + répartition + estimation. Aucun token externe."""
         idea = (idea or "").strip()
         if len(idea) < 4:
@@ -1912,6 +1938,7 @@ class Milo:
         # connecte après (copier/coller en secours).
         wants_edge = bool(re.search(r"\b(edge|pages? ia|dans mon navigateur)\b", idea, re.I))
         edge_active = self.edge_pages_setting() and (self.edge_status()["connected"] or wants_edge)
+        paused = self.paused_providers(idea) | {p for p in extra_paused if p in PROVIDER_LABELS}
         total = 0.0
         for t in tasks:
             t["difficulty"] = assess_difficulty(t["brief"] + " " + idea, t["type"])
@@ -1925,8 +1952,10 @@ class Milo:
             # et historique compris. Jamais la même tâche à toutes les IA.
             ranked = self._rank_providers(
                 t["type"], t["difficulty"], avail, prices, learned,
-                min_tier=min(3, DIFFICULTY_TIER[t["difficulty"]] + bonus))
-            pages = self._page_candidates(t["type"], learned, t["difficulty"], edge_active)
+                min_tier=min(3, DIFFICULTY_TIER[t["difficulty"]] + bonus),
+                excluded=paused)
+            pages = self._page_candidates(t["type"], learned, t["difficulty"], edge_active,
+                                          excluded=paused)
             merged = sorted(ranked + pages, key=lambda c: -c["score"])
             # Les deux canaux restent proposés et affichés (API / Page Edge).
             # Avec Edge connecté, le meilleur score gagne vraiment : Claude
@@ -1944,6 +1973,11 @@ class Milo:
             if ranked or pages:
                 best = merged[0] if edge_active else (ranked[0] if ranked else pages[0])
                 self._apply_candidate(t, best)
+                if paused:
+                    labels = ", ".join(PROVIDER_LABELS[p] for p in sorted(paused))
+                    who = "le local" if best["provider"] == "ollama" else best["label"]
+                    t["why"] += f" {labels} en pause : aucune tâche pour elle, " \
+                                f"{TASK_TYPES[t['type']].lower()} par {who}."
                 t["prompt"] = (f"Projet : {idea[:500]}\nTâche ({TASK_TYPES[t['type']]}) : {t['brief']}"
                                "\nRéponds en français, de façon complète mais sans bavardage.")
             else:
@@ -1957,6 +1991,7 @@ class Milo:
                 "distribution": [t["why"] for t in tasks if t.get("why")],
                 "learning_notes": learned["notes"],
                 "free_mode": self.free_mode(),
+                "paused_providers": sorted(paused),
                 "edge_pages_active": edge_active,
                 "estimate_usd": 0.0 if self.free_mode() else round(total, 6),
                 "budget_usd": 0.0 if self.free_mode() else float(self.settings.get("milo_budget_project_usd", 5.0) or 0)}
@@ -2584,16 +2619,26 @@ class Milo:
             avail = {pid: free_models(pid, ms) for pid, ms in avail.items()}
             # Replis dans l'ordre des points forts pour ce type de tâche
             # (l'IA prévue au plan d'abord), le local illimité en dernier.
+            paused = self.paused_providers() | set(project.get("paused_providers") or [])
             ranked = [c["provider"] for c in self._rank_providers(
-                task["type"], task["difficulty"], avail, prices, self.learning())]
-            order = ranked or FREE_ROUTING.get(task["type"], FREE_ROUTING["general"])
-            providers = ([task["provider"]] if task["provider"] in FREE_PROVIDERS else []) + \
+                task["type"], task["difficulty"], avail, prices, self.learning(),
+                excluded=paused)]
+            order = [p for p in (ranked or FREE_ROUTING.get(task["type"], FREE_ROUTING["general"]))
+                     if p not in paused]
+            providers = ([task["provider"]] if task["provider"] in FREE_PROVIDERS
+                         and task["provider"] not in paused else []) + \
                 [pid for pid in order if pid != task["provider"]]
             if "ollama" in providers:  # le local, illimité, toujours en dernier repli
                 providers.remove("ollama")
                 providers.append("ollama")
         else:
-            providers = [task["provider"]]
+            paused = self.paused_providers() | set(project.get("paused_providers") or [])
+            providers = [] if task["provider"] in paused else [task["provider"]]
+            if not providers:
+                task["status"] = "bloquée"
+                task["error"] = (f"{PROVIDER_LABELS.get(task['provider'], task['provider'])} "
+                                 "est en pause : réactive-la dans Modèles, ou relance le projet.")
+                return
         base_tier = task["tier"] or DIFFICULTY_TIER[task["difficulty"]]
         fallbacks = []
         for provider in providers:
@@ -2800,7 +2845,8 @@ class Milo:
                     f"Modification demandée : {text[:1500]}. "
                     "Reprends le résultat actuel, applique uniquement cette modification, "
                     "et livre le résultat final complet mis à jour.")
-            plan = self.plan(idea)
+            plan = self.plan(idea, extra_paused=project.get("paused_providers") or ())
+            project["paused_providers"] = plan["paused_providers"]
             stamp = uuid.uuid4().hex[:6]
             new_tasks = []
             for i, t in enumerate(plan["tasks"]):
