@@ -228,7 +228,7 @@ try {
 
   // --- sphère 3D : données réelles, sélection, exploration, synchronisation, suppression
   const call = (method, path, body) => page.evaluate(async ([m, p, b]) => {
-    const r = await fetch(p, { method: m, headers: { "Content-Type": "application/json", "X-Jarvis-Token": document.querySelector('meta[name="jarvis-token"]').content }, body: b ? JSON.stringify(b) : undefined });
+    const r = await fetch(p, { method: m, headers: { "Content-Type": "application/json", "X-Milo-Token": document.querySelector('meta[name="jarvis-token"]').content }, body: b ? JSON.stringify(b) : undefined });
     return r.json();
   }, [method, path, body]);
   const real = await call("GET", "/api/sphere");
