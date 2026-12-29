@@ -62,6 +62,37 @@ DEFAULT_ROUTING = {
     "general": ["qwen", "gemini", "openai", "anthropic", "ollama"],
 }
 
+# Mode gratuit (défaut) : local illimité + paliers gratuits seulement.
+# Claude (anthropic) et ChatGPT (openai) sont en pause : jamais appelés,
+# aucune escalade vers un modèle payant, budget 0.
+FREE_ROUTING = {
+    "architecture": ["ollama", "gemini", "qwen"],
+    "code": ["qwen", "ollama", "gemini"],
+    "design": ["gemini", "ollama", "qwen"],
+    "image": ["gemini", "ollama", "qwen"],
+    "longdoc": ["gemini", "ollama", "qwen"],
+    "review": ["ollama", "gemini", "qwen"],
+    "writing": ["gemini", "ollama", "qwen"],
+    "research": ["gemini", "ollama", "qwen"],
+    "general": ["ollama", "gemini", "qwen"],
+}
+# Modèles gratuits autorisés par fournisseur (None = tous, cas du local).
+FREE_MODELS = {
+    "ollama": None,
+    "gemini": ["gemini-helium", "gemini-4-helium"],
+    "qwen": ["qwen-flash", "qwen-turbo"],
+}
+FREE_PROVIDERS = tuple(FREE_MODELS)
+
+
+def free_models(provider, models):
+    """Ne garde que les modèles gratuits du fournisseur (liste vide si payant)."""
+    allowed = FREE_MODELS.get(provider, [])
+    if allowed is None:
+        return list(models or [])
+    return [m for m in (models or []) if m.lower() in allowed]
+
+
 # Niveaux et prix approximatifs (USD par million de tokens entrée/sortie).
 # Table volontairement simple et configurable (milo_prices) : les tarifs réels
 # évoluent, vérifiez-les chez chaque fournisseur. Motif = sous-chaîne du nom
@@ -265,7 +296,12 @@ class Milo:
         self._running = set()
 
     # ------------------------------------------------------------------ réglages
+    def free_mode(self):
+        return self.settings.get("milo_free_mode", True) is not False
+
     def _routing(self):
+        if self.free_mode():
+            return {k: list(v) for k, v in FREE_ROUTING.items()}
         routing = dict(DEFAULT_ROUTING)
         for type_, prefs in (self.settings.get("milo_routing") or {}).items():
             if type_ in routing and isinstance(prefs, list) and prefs:
@@ -390,6 +426,8 @@ class Milo:
         for ref in self.brain.available():
             pid, model = ref.split(":", 1)
             avail.setdefault(pid, []).append(model)
+        if self.free_mode():
+            avail = {pid: free_models(pid, ms) for pid, ms in avail.items()}
         routing, prices = self._routing(), self._prices()
         learned = self.learning()
         total = 0.0
@@ -407,7 +445,7 @@ class Milo:
                                       avoid=learned["avoid"].get(f"{t['type']}|{pid}", ()))
                 if chosen:
                     t["provider"], t["model"], t["tier"] = pid, chosen[0], chosen[1]
-                    t["estimate_usd"] = chosen[2]
+                    t["estimate_usd"] = 0.0 if self.free_mode() else chosen[2]
                     break
             if not chosen:
                 t["provider"], t["model"], t["tier"], t["estimate_usd"] = "", "", 0, 0.0
@@ -416,8 +454,9 @@ class Milo:
             total += t.get("estimate_usd", 0.0)
         return {"idea": idea, "planner": planner, "tasks": tasks,
                 "learning_notes": learned["notes"],
-                "estimate_usd": round(total, 6),
-                "budget_usd": float(self.settings.get("milo_budget_project_usd", 5.0) or 0)}
+                "free_mode": self.free_mode(),
+                "estimate_usd": 0.0 if self.free_mode() else round(total, 6),
+                "budget_usd": 0.0 if self.free_mode() else float(self.settings.get("milo_budget_project_usd", 5.0) or 0)}
 
     # ------------------------------------------------------------------ persistance
     def _path(self, pid):
@@ -632,89 +671,146 @@ class Milo:
                 f"{ctx}\nRéponds en français, de façon complète mais sans bavardage.")
 
     def _run_task(self, project, task, complete):
-        """Exécute une tâche avec escalade de niveau si le résultat est insuffisant."""
+        """Exécute une tâche avec escalade de niveau si le résultat est insuffisant.
+
+        En mode gratuit : seuls le local, Gemini Helium et Qwen gratuit sont
+        appelés (jamais Claude/GPT, budget 0) ; si un agent gratuit échoue
+        (quota épuisé, clé absente), repli propre sur le suivant, le local en
+        dernier, avec un message clair sur la tâche.
+        """
+        free = self.free_mode()
         prices = self._prices()
-        budget = float(self.settings.get("milo_budget_project_usd", 5.0) or 0)
-        per_provider = self.settings.get("milo_budget_provider_usd") or {}
-        threshold = float(self.settings.get("milo_approval_threshold_usd", 1.0) or 0)
+        budget = 0.0 if free else float(self.settings.get("milo_budget_project_usd", 5.0) or 0)
+        per_provider = {} if free else (self.settings.get("milo_budget_provider_usd") or {})
+        threshold = 0.0 if free else float(self.settings.get("milo_approval_threshold_usd", 1.0) or 0)
         avail = {}
         for ref in self.brain.available():
             pid, model = ref.split(":", 1)
             avail.setdefault(pid, []).append(model)
-        tier = task["tier"] or DIFFICULTY_TIER[task["difficulty"]]
-        avoid = self.learning()["avoid"].get(f"{task['type']}|{task['provider']}", ())
-        while True:
-            chosen = choose_model(task["provider"], avail.get(task["provider"], []),
-                                  task["difficulty"], prices, min_tier=tier, avoid=avoid)
-            if not chosen:
-                task["status"] = "bloquée"
-                task["error"] = f"Aucun modèle {task['provider']} disponible."
-                return
-            model, tier, estimate = chosen
-            task["model"], task["tier"] = model, tier
-            spent_p = project["spent_by_provider"].get(task["provider"], 0.0)
-            cap_p = float(per_provider.get(task["provider"], 0) or 0)
-            if budget and project["spent_usd"] + estimate > budget:
-                task["status"] = "arrêtée (budget projet)"
-                task["error"] = f"Plafond projet atteint ({budget:.2f} $)."
-                return
-            if cap_p and spent_p + estimate > cap_p:
-                task["status"] = "arrêtée (budget fournisseur)"
-                task["error"] = f"Plafond {task['provider']} atteint ({cap_p:.2f} $)."
-                return
-            if threshold and estimate > threshold and not project.get("approve_expensive"):
-                task["status"] = "en attente de validation"
-                task["error"] = (f"Étape estimée à {estimate:.2f} $ (> seuil {threshold:.2f} $) : "
-                                 "validez-la dans le panneau Projet Milo pour continuer.")
-                return
-            task["status"] = "en cours"
-            self._save(project)
-            started = time.time()
-            try:
-                out = complete(f"{task['provider']}:{model}",
-                               "Tu es un spécialiste qui réalise une tâche précise d'un projet.",
-                               [{"role": "user", "content": self._brief(project, task)}],
-                               max_tokens=DIFFICULTY_TOKENS[task["difficulty"]][1] * 2)
-                text, usage = out if isinstance(out, tuple) else (out, None)
-            except Exception as e:
-                task["attempts"].append({"model": model, "tier": tier, "ok": False,
-                                         "error": str(e)[:300], "seconds": round(time.time() - started, 1)})
+        if free:
+            avail = {pid: free_models(pid, ms) for pid, ms in avail.items()}
+            order = FREE_ROUTING.get(task["type"], FREE_ROUTING["general"])
+            providers = ([task["provider"]] if task["provider"] in FREE_PROVIDERS else []) + \
+                [pid for pid in order if pid != task["provider"]]
+            if "ollama" in providers:  # le local, illimité, toujours en dernier repli
+                providers.remove("ollama")
+                providers.append("ollama")
+        else:
+            providers = [task["provider"]]
+        base_tier = task["tier"] or DIFFICULTY_TIER[task["difficulty"]]
+        fallbacks = []
+        for provider in providers:
+            task["provider"] = provider
+            tier = base_tier
+            avoid = list(self.learning()["avoid"].get(f"{task['type']}|{provider}", ()))
+            while True:
+                chosen = choose_model(provider, avail.get(provider, []),
+                                      task["difficulty"], prices, min_tier=tier, avoid=avoid)
+                if not chosen:
+                    if free and provider != providers[-1]:
+                        fallbacks.append(f"{provider} indisponible")
+                        break
+                    task["status"] = "bloquée"
+                    task["error"] = (f"Aucun modèle gratuit {provider} disponible."
+                                     if free else f"Aucun modèle {provider} disponible.")
+                    if fallbacks:
+                        task["error"] += " Replis essayés : " + ", ".join(fallbacks) + "."
+                    return
+                model, tier, estimate = chosen
+                if free:
+                    estimate = 0.0
+                task["model"], task["tier"] = model, tier
+                spent_p = project["spent_by_provider"].get(provider, 0.0)
+                cap_p = float(per_provider.get(provider, 0) or 0)
+                if budget and project["spent_usd"] + estimate > budget:
+                    task["status"] = "arrêtée (budget projet)"
+                    task["error"] = f"Plafond projet atteint ({budget:.2f} $)."
+                    return
+                if cap_p and spent_p + estimate > cap_p:
+                    task["status"] = "arrêtée (budget fournisseur)"
+                    task["error"] = f"Plafond {provider} atteint ({cap_p:.2f} $)."
+                    return
+                if threshold and estimate > threshold and not project.get("approve_expensive"):
+                    task["status"] = "en attente de validation"
+                    task["error"] = (f"Étape estimée à {estimate:.2f} $ (> seuil {threshold:.2f} $) : "
+                                     "validez-la dans le panneau Projet Milo pour continuer.")
+                    return
+                task["status"] = "en cours"
+                self._save(project)
+                started = time.time()
+                try:
+                    out = complete(f"{provider}:{model}",
+                                   "Tu es un spécialiste qui réalise une tâche précise d'un projet.",
+                                   [{"role": "user", "content": self._brief(project, task)}],
+                                   max_tokens=DIFFICULTY_TOKENS[task["difficulty"]][1] * 2)
+                    text, usage = out if isinstance(out, tuple) else (out, None)
+                except Exception as e:
+                    task["attempts"].append({"model": model, "tier": tier, "ok": False,
+                                             "error": str(e)[:300], "seconds": round(time.time() - started, 1)})
+                    self._journal({"kind": "attempt", "project": project["id"], "task": task["id"],
+                                   "type": task["type"], "difficulty": task["difficulty"],
+                                   "provider": provider, "model": model, "tier": tier,
+                                   "cost_usd": 0.0, "ok": False, "escalated": tier < 3})
+                    if free:
+                        fallbacks.append(f"{provider} en échec ({str(e)[:120]})")
+                        break  # repli sur l'agent gratuit suivant, jamais un payant
+                    if tier < 3:
+                        tier += 1
+                        continue
+                    task["status"] = "échec"
+                    task["error"] = str(e)[:300]
+                    return
+                if free:
+                    cost = 0.0
+                elif usage and usage.get("input_tokens") is not None:
+                    _, pin, pout = model_tier_price(provider, model, prices)
+                    cost = (usage["input_tokens"] * pin + usage.get("output_tokens", 0) * pout) / 1_000_000
+                else:
+                    cost = estimate
+                task["attempts"].append({"model": model, "tier": tier, "ok": True,
+                                         "cost_usd": round(cost, 6),
+                                         "seconds": round(time.time() - started, 1)})
+                task["cost_usd"] = round(task.get("cost_usd", 0.0) + cost, 6)
+                project["spent_usd"] = round(project["spent_usd"] + cost, 6)
+                project["spent_by_provider"][provider] = round(spent_p + cost, 6)
+                ok, why = self._verify(task, text)
                 self._journal({"kind": "attempt", "project": project["id"], "task": task["id"],
                                "type": task["type"], "difficulty": task["difficulty"],
-                               "provider": task["provider"], "model": model, "tier": tier,
-                               "cost_usd": 0.0, "ok": False, "escalated": tier < 3})
-                if tier < 3:
-                    tier += 1
-                    continue
-                task["status"] = "échec"
-                task["error"] = str(e)[:300]
-                return
-            if usage and usage.get("input_tokens") is not None:
-                _, pin, pout = model_tier_price(task["provider"], model, prices)
-                cost = (usage["input_tokens"] * pin + usage.get("output_tokens", 0) * pout) / 1_000_000
-            else:
-                cost = estimate
-            task["attempts"].append({"model": model, "tier": tier, "ok": True,
-                                     "cost_usd": round(cost, 6),
-                                     "seconds": round(time.time() - started, 1)})
-            task["cost_usd"] = round(task.get("cost_usd", 0.0) + cost, 6)
-            project["spent_usd"] = round(project["spent_usd"] + cost, 6)
-            project["spent_by_provider"][task["provider"]] = round(spent_p + cost, 6)
-            ok, why = self._verify(task, text)
-            self._journal({"kind": "attempt", "project": project["id"], "task": task["id"],
-                           "type": task["type"], "difficulty": task["difficulty"],
-                           "provider": task["provider"], "model": model, "tier": tier,
-                           "cost_usd": round(cost, 6), "ok": ok,
-                           "escalated": not ok and tier < 3})
-            if ok or tier >= 3:
-                task["result"] = text
-                task["status"] = "terminée" if ok else "terminée (à relire)"
-                if not ok:
+                               "provider": provider, "model": model, "tier": tier,
+                               "cost_usd": round(cost, 6), "ok": ok,
+                               "escalated": not ok and tier < 3})
+                if ok:
+                    task["result"] = text
+                    task["status"] = "terminée"
+                    if fallbacks:
+                        task["error"] = ("Repli gratuit : " + ", ".join(fallbacks) +
+                                         f" ; tâche faite par {provider} ({model}), coût 0.")
+                    return
+                task["attempts"][-1]["ok"] = False
+                task["attempts"][-1]["error"] = f"contrôle local : {why} — escalade niveau {tier + 1}"
+                if free:
+                    avoid.append(model)  # autre modèle gratuit, sinon agent suivant
+                    if choose_model(provider, avail.get(provider, []), task["difficulty"],
+                                    prices, min_tier=tier, avoid=avoid):
+                        continue
+                    if provider == providers[-1]:
+                        task["result"] = text
+                        task["status"] = "terminée (à relire)"
+                        task["error"] = f"Résultat gardé malgré le contrôle local : {why}."
+                        if fallbacks:
+                            task["error"] += " Replis gratuits : " + ", ".join(fallbacks) + "."
+                        return
+                    fallbacks.append(f"{provider} insuffisant ({why})")
+                    break
+                if tier >= 3:
+                    task["result"] = text
+                    task["status"] = "terminée (à relire)"
                     task["error"] = f"Résultat gardé malgré le contrôle local : {why}."
-                return
-            task["attempts"][-1]["ok"] = False
-            task["attempts"][-1]["error"] = f"contrôle local : {why} — escalade niveau {tier + 1}"
-            tier += 1  # on réessaie un niveau au-dessus, seulement si insuffisant
+                    return
+                tier += 1  # on réessaie un niveau au-dessus, seulement si insuffisant
+        task["status"] = "échec"
+        task["error"] = ("Mode gratuit : aucun agent gratuit n'a pu faire la tâche ("
+                         + ", ".join(fallbacks) + "). Aucun modèle payant appelé.")
 
     def run(self, pid, complete=None, approve_expensive=None):
         """Exécute/reprend un projet. Les tâches terminées ne sont pas refaites."""

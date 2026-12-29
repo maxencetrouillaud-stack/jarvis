@@ -105,6 +105,7 @@ DEFAULTS = {
     "image_size": "",              # "", "1K", "2K" ou "4K"
     "images_keep_days": 7,         # images générées non enregistrées : effacées après ce délai
     # --- Milo, mode chef de projet local (sans token pour Milo lui-même)
+    "milo_free_mode": True,       # mode gratuit : local + paliers gratuits seulement (Claude/GPT en pause, budget 0)
     "milo_legacy_auto_route": False,  # ancien choix automatique par mots-clés : secondaire, désactivé par défaut
     "milo_routing": {},            # répartition par type de tâche, ex. {"code": ["qwen", "anthropic"]}
     "milo_prices": {},             # niveaux/prix approximatifs par fournisseur (voir milo.py)

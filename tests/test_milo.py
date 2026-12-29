@@ -47,6 +47,7 @@ class MiloTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         home = Path(self.tmp.name)
         self.settings = Settings(home / "settings.json")
+        self.settings.update({"milo_free_mode": False})  # tests historiques : routage complet
         self.keys = SecretStore(home / "keys.json")
         self.brain = FakeBrain()
         self.milo = Milo(self.settings, self.keys, self.brain, home)
@@ -267,3 +268,93 @@ class MiloLearningTest(MiloTest):
         code2 = [t for t in plan["tasks"] if t["type"] == "code"][0]
         self.assertNotEqual(code2["model"], "qwen-plus")
         self.assertTrue(plan["learning_notes"])
+
+
+FREE_MODELS = MODELS + ["gemini:gemini-helium", "qwen:qwen-turbo"]
+
+
+class MiloFreeModeTest(unittest.TestCase):
+    """Mode gratuit par défaut : local + Helium + Qwen gratuit, jamais Claude/GPT."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name)
+        self.settings = Settings(home / "settings.json")  # défaut : mode gratuit
+        self.keys = SecretStore(home / "keys.json")
+        self.brain = FakeBrain(FREE_MODELS)
+        self.milo = Milo(self.settings, self.keys, self.brain, home)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_default_on_and_migration_keeps_settings(self):
+        home = Path(self.tmp.name) / "ancien"
+        home.mkdir()
+        (home / "settings.json").write_text(json.dumps(
+            {"assistant_name": "Milo", "milo_budget_project_usd": 9.0}), encoding="utf-8")
+        migrated = Settings(home / "settings.json")
+        self.assertIs(migrated.get("milo_free_mode"), True)
+        self.assertEqual(migrated.get("milo_budget_project_usd"), 9.0)
+        migrated.update({"milo_free_mode": False})
+        self.assertIs(Settings(home / "settings.json").get("milo_free_mode"), False)
+
+    def test_plan_free_only_budget_zero(self):
+        plan = self.milo.plan("Crée une application de suivi avec un logo")
+        self.assertTrue(plan["free_mode"])
+        self.assertEqual(plan["estimate_usd"], 0.0)
+        self.assertEqual(plan["budget_usd"], 0.0)
+        for t in plan["tasks"]:
+            self.assertIn(t["provider"], ("ollama", "gemini", "qwen"), t)
+            self.assertEqual(t["estimate_usd"], 0.0)
+            if t["provider"] == "gemini":
+                self.assertIn(t["model"], ("gemini-helium", "gemini-4-helium"))
+            if t["provider"] == "qwen":
+                self.assertIn(t["model"], ("qwen-flash", "qwen-turbo"))
+        code = [t for t in plan["tasks"] if t["type"] == "code"][0]
+        self.assertEqual(code["provider"], "qwen")
+        review = [t for t in plan["tasks"] if t["type"] == "review"][0]
+        self.assertEqual(review["provider"], "ollama")
+
+    def test_run_never_calls_paid_and_costs_zero(self):
+        project = self.milo.create("Crée une application de suivi")
+        done = self.milo.run(project["id"])
+        self.assertEqual(done["status"], "terminé")
+        self.assertEqual(done["spent_usd"], 0.0)
+        called = [c for c in self.brain.calls]
+        self.assertFalse(any(c.startswith(("anthropic:", "openai:")) for c in called), called)
+        self.assertFalse(any("qwen-plus" in c or "qwen-max" in c or "gemini-pro" in c
+                             or "gemini-flash" in c for c in called), called)
+
+    def test_free_agent_failure_falls_back_to_local(self):
+        project = self.milo.create("Crée une application de suivi")
+
+        def quota(ref, system, messages, max_tokens=4096):
+            if ref.startswith(("qwen:", "gemini:")):
+                raise RuntimeError("quota gratuit épuisé")
+            return "Résultat local complet et détaillé, prêt à utiliser tel quel."
+
+        done = self.milo.run(project["id"], complete=quota)
+        self.assertEqual(done["status"], "terminé")
+        self.assertEqual(done["spent_usd"], 0.0)
+        code = [t for t in done["tasks"] if t["type"] == "code"][0]
+        self.assertEqual(code["provider"], "ollama")
+        self.assertIn("Repli gratuit", code["error"])
+
+    def test_old_paid_project_remapped_to_free(self):
+        self.settings.update({"milo_free_mode": False})
+        project = self.milo.create("Crée une application de suivi")
+        for t in project["tasks"]:
+            t["provider"] = "anthropic"
+        self.milo._save(project)
+        self.settings.update({"milo_free_mode": True})
+        done = self.milo.run(project["id"])
+        self.assertEqual(done["status"], "terminé")
+        self.assertFalse(any(c.startswith(("anthropic:", "openai:")) for c in self.brain.calls))
+
+    def test_disabling_restores_full_routing(self):
+        self.settings.update({"milo_free_mode": False})
+        plan = self.milo.plan("Crée une application de suivi")
+        self.assertFalse(plan["free_mode"])
+        self.assertGreater(plan["estimate_usd"], 0)
+        review = [t for t in plan["tasks"] if t["type"] == "review"][0]
+        self.assertEqual(review["provider"], "anthropic")

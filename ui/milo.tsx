@@ -140,7 +140,7 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
         </div>
         {plan && <>
           <p className="muted small">Plan calculé par : {plan.planner}. Estimation totale :{" "}
-            <b>{money(plan.estimate_usd)}</b> (plafond projet : {plan.budget_usd} $).</p>
+            <b>{money(plan.estimate_usd)}</b>{plan.free_mode ? " (mode gratuit : local + paliers gratuits, Claude et ChatGPT en pause)" : ` (plafond projet : ${plan.budget_usd} $)`}.</p>
           {plan.learning_notes?.length > 0 && <p className="muted small">Appris de l'historique : {plan.learning_notes.join(" ")}</p>}
           <div className="plist">{plan.tasks.map((t: any) => taskRow(t, false))}</div>
         </>}

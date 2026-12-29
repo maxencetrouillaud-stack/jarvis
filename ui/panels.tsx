@@ -336,6 +336,9 @@ export function ModelsView({ state, setState, toast }: P) {
         <Toggle checked={!!s.model_picker_providers?.length} label="Listes de modèles simplifiées (Ollama local, Gemini en secours)"
           hint="Modèle local Ollama par défaut, Gemini Helium seul en secours si Ollama est indisponible. Masque Claude, GPT, Qwen, etc. dans les listes de choix manuel. Ils restent utilisables par Milo en coulisses (mode Projet) ; décochez pour tout réafficher."
           onChange={(v) => patch({ model_picker_providers: v ? ["ollama", "gemini"] : [] })} />
+        <Toggle checked={s.milo_free_mode !== false} label="Mode gratuit : local + paliers gratuits seulement"
+          hint="Activé par défaut : le mode Projet n'utilise que votre modèle Ollama local, Gemini Helium et Qwen gratuit (flash/turbo). Claude et ChatGPT sont en pause, jamais appelés, budget 0. Décochez quand vous aurez des crédits API pour réactiver le routage complet."
+          onChange={(v) => patch({ milo_free_mode: v })} />
         <Toggle checked={!!s.milo_legacy_auto_route} label="Ancien choix automatique selon la tâche (déconseillé)"
           hint="Ancien mécanisme par mots-clés, désactivé par défaut : Milo calcule désormais ses décisions localement (panneau Projet Milo). Activez-le seulement si vous voulez retrouver l'ancien comportement dans le chat."
           onChange={(v) => patch({ milo_legacy_auto_route: v })} />
