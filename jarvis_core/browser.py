@@ -7,7 +7,7 @@
   sinon Chromium) piloté par Milo, sans fenêtre ; ses images sont affichées en direct dans Milo et vos clics,
   défilements et frappes lui sont transmis.
 
-Recherche : en mode Chromium, le moteur choisi dans les réglages ; en mode lecture,
+Recherche : en mode Chromium, Google par défaut (moteur changeable dans Réglages > Navigateur) ; en mode lecture,
 Wikipédia uniquement (sans clé ni token). Les pages IA (Claude, ChatGPT, Gemini, Qwen)
 s'ouvrent comme des onglets Chromium ordinaires : connexion manuelle, aucun mot de passe stocké.
 """
@@ -30,10 +30,12 @@ from . import extract
 from .webfetch import WebError, Wikipedia, fetch
 
 UA_TOKEN = "Milo"
+# Moteurs de recherche de la barre d'adresse (mode Chromium) : Google par défaut (0.9.1),
+# les autres restent choisissables dans Réglages > Navigateur.
 SEARCH_PAGES = {
+    "google": ("Google", "https://www.google.com/search?q={q}"),
     "duckduckgo": ("DuckDuckGo", "https://duckduckgo.com/?q={q}"),
     "qwant": ("Qwant", "https://www.qwant.com/?q={q}"),
-    "google": ("Google", "https://www.google.com/search?q={q}"),
     "bing": ("Bing", "https://www.bing.com/search?q={q}"),
     "ecosia": ("Ecosia", "https://www.ecosia.org/search?q={q}"),
 }
@@ -572,7 +574,7 @@ class Browser:
 
     def state(self):
         return {"tabs": self.list(), "engines": self.engines(), "favorites": self.ws.favorites(),
-                "search_engine": self.settings.get("browser_search_engine", "duckduckgo"),
+                "search_engine": self.settings.get("browser_search_engine", "google"),
                 "install": self.install_view()}
 
     # ------------------------------------------------------------------ onglets
@@ -772,8 +774,8 @@ class Browser:
 
     def search_in_tab(self, tab, query, push=True):
         if tab.engine == "chromium":
-            eng = self.settings.get("browser_search_engine", "duckduckgo")
-            tmpl = SEARCH_PAGES.get(eng, SEARCH_PAGES["duckduckgo"])[1]
+            eng = self.settings.get("browser_search_engine", "google")
+            tmpl = SEARCH_PAGES.get(eng, SEARCH_PAGES["google"])[1]
             return self.navigate(tab.id, tmpl.format(q=urllib.parse.quote_plus(query)), push)
         tab.loading, tab.error, tab.kind = True, "", "recherche"
         tab.url, tab.title = f"jarvis:recherche?q={urllib.parse.quote(query)}", f"Recherche : {query}"

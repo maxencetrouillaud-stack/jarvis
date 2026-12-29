@@ -41,7 +41,11 @@ export function BrowserSettings({ state, patch, toast, active }: { state: AppSta
         <label>Navigateur piloté
           <select className="select" value={s.browser_chromium_channel} onChange={(e) => patch({ browser_chromium_channel: e.target.value })}>
             <option value="auto">Automatique (Edge sous Windows)</option><option value="msedge">Microsoft Edge</option><option value="chrome">Google Chrome</option><option value="chromium">Chromium de Playwright</option></select></label>
+        <label>Moteur de recherche
+          <select className="select" value={s.browser_search_engine || "google"} onChange={(e) => patch({ browser_search_engine: e.target.value })}>
+            <option value="google">Google (par défaut)</option><option value="duckduckgo">DuckDuckGo</option><option value="qwant">Qwant</option><option value="bing">Bing</option><option value="ecosia">Ecosia</option></select></label>
       </div>
+      <p className="muted small">Les recherches tapées dans la barre d'adresse du Navigateur (mode Chromium) partent sur ce moteur : Google par défaut. En mode lecture, la recherche se limite à Wikipédia.</p>
       <div className={`notice ${ch?.state === "pret" ? "info" : "warn"} slim`}><Icon name="globe" size={15} />
         <span>{ch?.state === "pret" ? `Navigateur internet prêt et vérifié${ch.channel_label ? ` (${ch.channel_label})` : ""} : il ouvre de vraies pages dans le Navigateur.`
           : ch?.state === "a_verifier" ? "Playwright est installé, mais le navigateur n'a pas encore été lancé sur ce PC : cliquez « Tester » pour vérifier qu'il ouvre une vraie page."

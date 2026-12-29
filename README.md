@@ -147,8 +147,9 @@ pas réussi ; bouton « Tester le navigateur » dans Réglages → Navigateur po
 le prouver en ouvrant une vraie page. Le mode Lecture reste un filet de
 sécurité, annoncé clairement quand il prend le relais. À ne pas confondre
 avec l'aperçu des sites fabriqués (panneau de droite, sans internet).
-Recherche tapée dans la barre d'adresse : le moteur choisi dans les réglages
-en mode Chromium ; Wikipédia uniquement en mode Lecture, sans clé ni token.
+Recherche tapée dans la barre d'adresse : **Google par défaut** en mode
+Chromium (0.9.1 ; moteur changeable dans Réglages → Navigateur, DuckDuckGo
+reste en option) ; Wikipédia uniquement en mode Lecture, sans clé ni token.
 Les Pages IA s'ouvrent comme des onglets Chromium ordinaires.
 
 ## Artefacts, images, anciens projets

@@ -63,7 +63,8 @@ DEFAULTS = {
     # --- espace de travail : navigateur, artefacts et images affichés dans le chat/projet
     "browser_engine": "auto",      # "auto" (Chromium s'il est installé), "lecture" ou "chromium"
     "browser_chromium_channel": "auto",   # navigateur piloté : auto (Edge sous Windows), msedge, chrome, chromium
-    "browser_search_engine": "duckduckgo",  # moteur des recherches tapées dans la barre d'adresse (mode Chromium)
+    "browser_search_engine": "google",  # moteur des recherches tapées dans la barre d'adresse (mode Chromium) ; Google par défaut (0.9.1), changeable dans Réglages > Navigateur
+    "browser_search_google_migrated": False,  # interne (0.9.1) : migration unique de l'ancien défaut DuckDuckGo vers Google déjà faite
     "image_provider": "cloudflare",  # "cloudflare" (FLUX, gratuit dans une limite quotidienne) ou "gemini" (payant)
     "image_model": "",             # modèle Gemini (vide = modèle par défaut)
     "image_cf_model": "",          # modèle Cloudflare (vide = FLUX.2 [klein] 4B)
@@ -136,6 +137,15 @@ class Settings:
                 path.rename(path.with_suffix(".corrupt.json"))
         for obsolete in OBSOLETE_SETTINGS:
             self.data.pop(obsolete, None)
+        # 0.9.1 : Google devient le moteur de recherche par défaut. Avant, le défaut
+        # DuckDuckGo était enregistré dans settings.json sans qu'aucun réglage visible
+        # permette de le choisir : on le remplace une seule fois par Google. Un autre
+        # moteur déjà présent (choix manuel) est conservé, et un choix DuckDuckGo fait
+        # ensuite dans Réglages > Navigateur ne sera plus jamais écrasé.
+        if not self.data.get("browser_search_google_migrated"):
+            if self.data.get("browser_search_engine") == "duckduckgo":
+                self.data["browser_search_engine"] = "google"
+            self.data["browser_search_google_migrated"] = True
         self.save()
 
     def get(self, key, default=None):
