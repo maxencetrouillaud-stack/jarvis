@@ -62,7 +62,7 @@ export interface Backup { name: string; bytes: number; created: number }
 
 /** Télécharge un fichier servi par le moteur (l'en-tête d'accès ne peut pas être porté par un simple lien). */
 export async function download(path: string, name: string) {
-  const r = await fetch(path, { headers: { "X-Jarvis-Token": TOKEN } });
+  const r = await fetch(path, { headers: { "X-Milo-Token": TOKEN } });
   if (!r.ok) throw new Error(`Téléchargement impossible (${r.status})`);
   const url = URL.createObjectURL(await r.blob());
   const a = document.createElement("a");
@@ -73,7 +73,7 @@ export async function download(path: string, name: string) {
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch(path, {
     method,
-    headers: { "Content-Type": "application/json", "X-Jarvis-Token": TOKEN },
+    headers: { "Content-Type": "application/json", "X-Milo-Token": TOKEN },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const j = await r.json().catch(() => ({ error: `Réponse illisible (${r.status})` }));
@@ -89,7 +89,7 @@ export async function chatStream(
 ) {
   const r = await fetch("/api/chat", {
     method: "POST", signal,
-    headers: { "Content-Type": "application/json", "X-Jarvis-Token": TOKEN },
+    headers: { "Content-Type": "application/json", "X-Milo-Token": TOKEN },
     body: JSON.stringify(body),
   });
   if (!r.ok || !r.body) {

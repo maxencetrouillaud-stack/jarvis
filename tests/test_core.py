@@ -445,6 +445,17 @@ class Server(Base):
     def test_security_guards(self):
         self.assertEqual(self.call("GET", "/api/state", token=False)[0], 401)
         self.assertEqual(self.call("GET", "/api/state", headers={"X-Milo-Token": "faux"})[0], 401)
+        # ancien nom d'en-tête (fenêtre ouverte avant le renommage en Milo) : accepté si le jeton est bon
+        self.assertEqual(self.call("GET", "/api/state", token=False, headers={"X-Jarvis-Token": self.app.token})[0], 200)
+        self.assertEqual(self.call("GET", "/api/state", token=False, headers={"X-Jarvis-Token": "faux"})[0], 401)
+
+    def test_ui_token_header_matches_server(self):
+        # régression 0.8.0 : ui/api.ts envoyait X-Jarvis-Token alors que le serveur attendait X-Milo-Token
+        root = Path(__file__).resolve().parent.parent
+        for rel in ("ui/api.ts", "ui/studio.tsx", "ui/browser.tsx", "web/app.js"):
+            src = (root / rel).read_text(encoding="utf-8")
+            self.assertIn("X-Milo-Token", src, rel)
+            self.assertNotIn("X-Jarvis-Token", src, rel)
         self.assertEqual(self.call("GET", "/api/state", headers={"Host": "evil.example"})[0], 403)
         self.assertEqual(self.call("GET", "/api/state", headers={"Origin": "https://evil.example"})[0], 403)
         self.assertEqual(self.call("GET", "/../jarvis_core/server.py", token=False)[0], 404)

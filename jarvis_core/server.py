@@ -213,7 +213,9 @@ def make_handler(app: App):
             origin = self.headers.get("Origin")
             if origin and urlparse(origin).hostname not in ("127.0.0.1", "localhost", "::1"):
                 raise HttpError(403, "Origine refusée")
-            if api and not secrets.compare_digest(self.headers.get("X-Milo-Token") or "", app.token):
+            # X-Jarvis-Token : ancien nom accepté pour les fenêtres ouvertes avant le renommage en Milo
+            sent = self.headers.get("X-Milo-Token") or self.headers.get("X-Jarvis-Token") or ""
+            if api and not secrets.compare_digest(sent, app.token):
                 raise HttpError(401, "Jeton de session invalide — rechargez la fenêtre de Milo")
 
         def _dispatch(self, method):
