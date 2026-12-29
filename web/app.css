@@ -726,3 +726,21 @@ button.bitem:hover { background: rgba(46, 139, 255, .1); }
 .milo-browser-addr { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12.5px var(--mono); color: var(--muted); background: rgba(0, 0, 0, .35); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; }
 .milo-browser-frame { width: 100%; height: 460px; border: 0; background: #fff; flex: 1; }
 .milo-browser:fullscreen .milo-browser-frame { height: auto; }
+
+/* aperçu vivant en panneau latéral droit, comme les artefacts Claude */
+.milo-layout { display: flex; gap: 16px; align-items: flex-start; }
+.milo-main { flex: 1; min-width: 0; }
+.milo-side { position: sticky; top: 12px; flex: none; max-width: 70vw; height: calc(100vh - 24px); border: 1px solid var(--line2); border-radius: 12px; overflow: hidden; background: var(--panel, #10131a); display: flex; flex-direction: column; }
+.milo-side:fullscreen { width: auto !important; max-width: none; height: auto; border-radius: 0; }
+.milo-side-grip { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; cursor: ew-resize; z-index: 2; }
+.milo-side { position: sticky; }
+.milo-side-tabs { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.milo-side-tabs button { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 4px 14px; cursor: pointer; }
+.milo-side-tabs button.on { color: var(--text); border-color: var(--cyan, #5cd0ff); background: rgba(92, 208, 255, .12); }
+.milo-side-tabs .select { margin-left: auto; max-width: 220px; }
+.milo-side .milo-browser-frame { height: auto; }
+.milo-side-code { flex: 1; overflow: auto; margin: 0; padding: 14px; font: 12.5px/1.55 var(--mono); white-space: pre-wrap; word-break: break-word; }
+@media (max-width: 900px) {
+  .milo-side { position: fixed; inset: 0; width: auto !important; max-width: none; height: auto; z-index: 60; border-radius: 0; }
+  .milo-side-grip { display: none; }
+}

@@ -336,17 +336,53 @@ def make_handler(app: App):
             raise HttpError(404, "Introuvable")
 
         def _sandbox(self, path, q):
+            # Sites des projets Milo : servis ici, jamais en srcdoc. Un srcdoc
+            # hérite de la CSP stricte de la page Milo (script-src 'self'), qui
+            # bloque les scripts inline du site : le bouton +1 ne faisait rien.
+            # Ici le document reçoit sa propre CSP (scripts inline autorisés,
+            # aucune connexion réseau) dans une iframe sandbox à origine opaque.
+            sig = (q.get("s") or [""])[0]
+            m = re.match(r"^/sandbox/milo/([\w-]+)/(\d+)$", path)
+            if m:
+                pid, idx = m.group(1), int(m.group(2))
+                if not app.ws.check("milo:%s:%d" % (pid, idx), sig):
+                    raise HttpError(403, "Lien expiré — rechargez la fenêtre")
+                project = app.milo.get(pid)
+                previews = app.milo.html_previews(project) if project else []
+                if idx >= len(previews):
+                    # Ancien projet sans JSON : reconstruit depuis le dossier.
+                    detail = app.milo.project_detail(pid)
+                    previews = (detail or {}).get("html_previews") or []
+                if idx >= len(previews):
+                    raise HttpError(404, "Site introuvable")
+                return self._sandbox_doc(previews[idx]["content"])
+            m = re.match(r"^/sandbox/milo-file/([\w-]+)/(.+)$", path)
+            if m:
+                from urllib.parse import unquote
+                pid, rel = m.group(1), unquote(m.group(2))
+                if not app.ws.check("milofile:%s:%s" % (pid, rel), sig):
+                    raise HttpError(403, "Lien expiré — rechargez la fenêtre")
+                try:
+                    f = app.milo.project_file(pid, rel)
+                except ValueError:
+                    raise HttpError(404, "Fichier introuvable") from None
+                if "content" not in f:
+                    raise HttpError(404, "Fichier introuvable")
+                return self._sandbox_doc(f["content"])
             m = re.match(r"^/sandbox/a/(\d+)$", path)
             if not m:
                 raise HttpError(404, "Introuvable")
             aid = int(m.group(1))
-            if not app.ws.check(f"a{aid}", (q.get("s") or [""])[0]):
+            if not app.ws.check(f"a{aid}", sig):
                 raise HttpError(403, "Lien expiré — rechargez la fenêtre")
             v = (q.get("v") or [""])[0]
             try:
                 doc, _ = app.artifacts.render(aid, int(v) if v.isdigit() else None)
             except KeyError:
                 raise HttpError(404, "Artefact introuvable") from None
+            return self._sandbox_doc(doc)
+
+        def _sandbox_doc(self, doc):
             body = doc.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")

@@ -646,7 +646,7 @@ class Milo:
         files.sort(key=lambda f: (f["path"] != "resume.md", f["kind"] != "image", f["path"]))
         return files
 
-    def project_detail(self, pid):
+    def project_detail(self, pid, sign=None):
         """Détail complet pour la vue globale : plan, résultats, résumé, fichiers."""
         project = self.get(pid)
         if not project:
@@ -657,20 +657,24 @@ class Milo:
         detail = dict(project)
         detail["progress"] = self._progress(project.get("tasks"))
         detail["files"] = self.project_files(project["id"])
-        detail["html_previews"] = self.html_previews(project)
+        detail["html_previews"] = self.html_previews(project, sign=sign)
         resume = self._workspace(project["id"]) / "resume.md"
         detail["resume"] = (resume.read_text(encoding="utf-8", errors="replace")[:50000]
                             if resume.is_file() else "")
         return detail
 
-    def html_previews(self, project):
+    def html_previews(self, project, sign=None):
         """Sites à montrer dans l'aperçu vivant du détail du projet.
 
         D'abord les fichiers .html de l'espace projet, puis les pages HTML
         complètes trouvées dans les réponses des IA (projets terminés avant
         l'enregistrement automatique des sites). Sans doublon de contenu.
         Le HTML voyage comme donnée : l'interface l'affiche dans une iframe
-        sandboxée, jamais dans son propre contexte.
+        sandboxée, jamais dans son propre contexte. Avec `sign`, chaque site
+        reçoit aussi une adresse signée /sandbox/milo/… servie par server.py
+        avec sa propre CSP autorisant les scripts inline du site : un srcdoc
+        hériterait de la CSP stricte de la page Milo (script-src 'self') et
+        le bouton +1 du compteur ne ferait rien.
         """
         out, seen = [], set()
         ws = self._workspace(project["id"])
@@ -698,9 +702,13 @@ class Milo:
                     out.append({"name": "index.html" if not out else f"site-{len(out) + 1}.html",
                                 "source": f"réponse de {t.get('provider') or 'l’IA'}",
                                 "content": doc[:200000]})
+        if sign:
+            for i, site in enumerate(out):
+                what = "milo:%s:%d" % (project["id"], i)
+                site["url"] = "/sandbox/milo/%s/%d?s=%s" % (project["id"], i, sign(what))
         return out
 
-    def project_file(self, pid, relpath):
+    def project_file(self, pid, relpath, sign=None):
         """Aperçu en lecture seule d'un fichier du projet, chemin strictement protégé.
 
         Renvoie {name, path, kind, bytes, content} pour le texte,
@@ -732,6 +740,9 @@ class Milo:
         elif ext in self.TEXT_EXTS:
             out["kind"] = "texte"
             out["content"] = target.read_text(encoding="utf-8", errors="replace")[:200000]
+            if sign and ext in (".html", ".htm"):
+                what = "milofile:%s:%s" % (pid, out["path"])
+                out["preview_url"] = "/sandbox/milo-file/%s/%s?s=%s" % (pid, out["path"], sign(what))
         else:
             out["note"] = "Aperçu non disponible pour ce type de fichier."
         return out

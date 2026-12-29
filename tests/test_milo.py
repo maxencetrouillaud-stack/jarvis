@@ -340,9 +340,65 @@ class MiloHtmlPreviewTest(MiloTest):
             self.assertNotRegex(src, r"sandbox[=:]\"[^\"]*allow-same-origin")
         ui = (root / "ui/milo.tsx").read_text(encoding="utf-8")
         self.assertIn('sandbox="allow-scripts"', ui)
-        self.assertIn("srcDoc={site.content}", ui)
+        # Jamais de srcdoc : il hérite de la CSP stricte de la page Milo
+        # (script-src 'self') et bloque les scripts inline du site.
+        self.assertNotIn("srcDoc", ui)
+        self.assertIn("src={site.url}", ui)
+        # Panneau latéral droit façon Claude : un site, onglets Aperçu/Code.
+        self.assertIn("milo-side", ui)
+        self.assertIn(">Code<", ui)
         # Le HTML généré ne reçoit ni le jeton de session ni l'accès à l'API Milo.
-        self.assertNotIn("X-Milo-Token", ui.split("HtmlPreview")[1].split("Projet Milo")[0])
+        self.assertNotIn("X-Milo-Token", ui.split("SitePanel")[1].split("Projet Milo")[0])
+
+    def test_counter_site_served_with_inline_scripts_allowed(self):
+        # Régression 0.8.5 : le compteur s'affichait mais +1 ne faisait rien,
+        # car le srcdoc héritait de la CSP de la page Milo. Le site doit être
+        # servi par /sandbox/milo/… avec script-src 'unsafe-inline'.
+        from jarvis_core.server import App, serve
+        app = App(Path(self.tmp.name), {})
+        try:
+            project = app.milo.create("Un compteur de clics")
+            project["tasks"][0]["result"] = f"```html\n{COMPTEUR}\n```"
+            project["tasks"][0]["status"] = "terminée"
+            app.milo._save(project)
+            httpd = serve(app, 0)
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{httpd.server_address[1]}"
+            op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+            def call(path, headers=None):
+                req = urllib.request.Request(base + path, headers=headers or {})
+                try:
+                    with op.open(req, timeout=20) as r:
+                        return r.status, r.headers, r.read()
+                except urllib.error.HTTPError as e:
+                    return e.code, e.headers, e.read()
+
+            # La page Milo garde sa CSP stricte (pas d'inline pour elle-même).
+            st, hd, _ = call("/")
+            self.assertEqual(st, 200)
+            self.assertNotIn("script-src 'unsafe-inline'", hd["Content-Security-Policy"])
+            # Le détail du projet donne une adresse signée pour le site.
+            st, _, raw = call(f"/api/milo/projects/{project['id']}",
+                              {"X-Milo-Token": app.token})
+            self.assertEqual(st, 200)
+            url = json.loads(raw)["html_previews"][0]["url"]
+            self.assertTrue(url.startswith("/sandbox/milo/"))
+            # Le site servi peut exécuter ses scripts inline (bouton +1),
+            # sans réseau ni accès à l'origine de Milo.
+            st, hd, body = call(url)
+            self.assertEqual(st, 200)
+            csp = hd["Content-Security-Policy"]
+            self.assertIn("script-src 'unsafe-inline'", csp)
+            self.assertIn("sandbox allow-scripts", csp)
+            self.assertIn("connect-src 'none'", csp)
+            self.assertNotIn("allow-same-origin", csp)
+            self.assertIn(b"+1", body)
+            self.assertEqual(call(url.replace("s=", "s=x"))[0], 403)
+            httpd.shutdown()
+            httpd.server_close()
+        finally:
+            app.close()
 
 
 if __name__ == "__main__":
