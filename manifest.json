@@ -1,7 +1,7 @@
 {
  "app": "jarvis",
- "version": "0.8.4",
- "notes": "Milo 0.8.4 : accès distant Muse → Milo dans les Réglages (activation, jeton à affichage unique, Tailscale)",
+ "version": "0.8.5",
+ "notes": "Milo 0.8.5 : aperçu vivant des sites (petit navigateur intégré, iframe sandboxée), index.html enregistré dans l'espace projet",
  "published": "2026-12-29",
  "files": {
   "Installer Jarvis.bat": {
@@ -13,8 +13,8 @@
    "size": 426
   },
   "README.md": {
-   "sha256": "b2dd451fe3cfc3f1444763d017eaedb06ede3aa811aabd309a92423c54919617",
-   "size": 44407
+   "sha256": "d2f7b46de022d1495bf5132189a7a20b7efa5f498c0abd7481e171031d1b0613",
+   "size": 45156
   },
   "install.ps1": {
    "sha256": "0b6372d629e8c0604269d3b0a7d7fd02fc5d3aef45e1660dfda4ba82ed5a29cc",
@@ -29,7 +29,7 @@
    "size": 27304
   },
   "jarvis_core/__init__.py": {
-   "sha256": "312e49fbb842f766a257b0ab4dc7fcebc2b802473a851af8f08a1fc144c43c54",
+   "sha256": "e79c1b209e88047f1e01d6b0fe378894ae9b61ddf99178e46e7c346f081b1030",
    "size": 102
   },
   "jarvis_core/__main__.py": {
@@ -97,8 +97,8 @@
    "size": 36328
   },
   "jarvis_core/milo.py": {
-   "sha256": "d75bde1f8978b37783c44cfd60b21f1ac46109b9c3b56866afbe1a44670755b5",
-   "size": 47368
+   "sha256": "91b40d7f087d27a15db1302ba7d39ea9aaca115848725d0c432000da465c3c15",
+   "size": 51695
   },
   "jarvis_core/milo_api.py": {
    "sha256": "aa00d399800412e13305cc8fd8ad96362d1d3a2a44257cbecf6b779b3cc965cf",
@@ -181,8 +181,8 @@
    "size": 25391
   },
   "tests/test_milo.py": {
-   "sha256": "cd000b3892c12f0fc303497f691265a20f918117dd60c024e9880cdfcd2da902",
-   "size": 20049
+   "sha256": "f02719a326eeb80ecaf39c98545557052540ab287ae33e31afbafce7166d7c78",
+   "size": 23834
   },
   "tests/test_modules.py": {
    "sha256": "d2b54d372e49efd666ab6d672971b77e248e918b21dd67fb3c48c05d999945ed",
@@ -245,8 +245,8 @@
    "size": 10248
   },
   "ui/milo.tsx": {
-   "sha256": "bb8e7e63226f060bbe5ff50568532fd45fbb14f6ca84fc24980a6e7b66b4bcc2",
-   "size": 10897
+   "sha256": "a624699f34856fa2c5ea8b7722a9333e52f41e60e8a1ebc2c52312083f55cd3e",
+   "size": 12928
   },
   "ui/panels.tsx": {
    "sha256": "05bb01778cab79b84637f6b7f608db4e1c6457390e953573e488dfa97dcefa55",
@@ -285,12 +285,12 @@
    "size": 15842
   },
   "web/app.css": {
-   "sha256": "6e47cbb0856075c8b73d32f1018c93b21623d739084f4357dc9214fdc0262e49",
-   "size": 61316
+   "sha256": "6df443fa1ab21068993ffed6147721347a5f636409da6695dc1def686af2af76",
+   "size": 62367
   },
   "web/app.js": {
-   "sha256": "01ba04d3d1bfaeca9bcb185e33d23c97f47c0f1e36e77a5c4a3dde886b3523df",
-   "size": 602933
+   "sha256": "07c8516efc9bdd1889dbef12422a79561a488760e38812025d2c6ee473689cb0",
+   "size": 604393
   },
   "web/icon.svg": {
    "sha256": "565f170402e6bd608cfa9fb9712e7df88d8cb2163ede94e957d25a5c176e0c7d",
@@ -301,5 +301,5 @@
    "size": 387
   }
  },
- "ref": "253e18e01daac939ebc8baaff58de960594be27f"
+ "ref": "214830ed5503e3ae889a7c6872ce017d62861b5e"
 }
