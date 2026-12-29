@@ -63,6 +63,16 @@ chaque fournisseur. Les résultats sont rangés dans `milo_projects/` (un fichie
 tâche + `resume.md`) et un projet interrompu peut être repris sans refaire les
 tâches terminées.
 
+**Vue globale des projets** : dans le panneau **Projet Milo**, la section
+« Vue globale des projets » liste tous vos projets (du plus récent au plus
+ancien) avec leur état, leur avancement et leur coût. En cliquant sur un
+projet, tout est regroupé au même endroit : le résumé, le plan et les réponses
+des IA en markdown (avec l'IA, le modèle et le coût de chaque tâche), les
+images du projet affichées dans l'interface, et les fichiers/artefacts rangés
+dans son espace, avec aperçu des fichiers texte. Les projets déjà présents sur
+le disque apparaissent sans migration. L'accès aux fichiers est en lecture
+seule et limité au dossier du projet.
+
 **Milo apprend de l'historique** (sans fine-tuning) : chaque décision de routage est
 journalisée localement (`milo_projects/journal.jsonl` : type de tâche, difficulté,
 modèle choisi, coût, succès/échec, escalades) et vous pouvez noter chaque résultat
