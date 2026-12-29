@@ -189,6 +189,23 @@ def make_handler(app: App):
                 if path == "/api/ping":
                     self._guard(False)
                     return self._json({"app": "jarvis", "version": __version__})
+                if path.startswith("/api/edge/"):
+                    # Pont de l'extension Edge : hôte local uniquement, origine
+                    # extension uniquement, jeton d'appairage requis (vérifié
+                    # dans milo_api.handle_edge). Jamais exposé au réseau.
+                    host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
+                    if host not in ("127.0.0.1", "localhost", "::1"):
+                        raise HttpError(403, "Hôte refusé")
+                    origin = self.headers.get("Origin") or ""
+                    if origin and not origin.startswith(("chrome-extension://", "moz-extension://")):
+                        raise HttpError(403, "Origine refusée")
+                    try:
+                        res = milo_api.handle_edge(
+                            app, method, path, parse_qs(url.query), self._body,
+                            self.headers.get("X-Milo-Edge-Token") or "")
+                    except milo_api.Bad as e:
+                        raise HttpError(e.code, str(e)) from None
+                    return self._json(res)
                 if path.startswith("/api/"):
                     self._guard(True)
                     app.last_ui = time.time()

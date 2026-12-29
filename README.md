@@ -111,6 +111,39 @@ de collage : vous collez la réponse, la tâche passe terminée et l'assemblage
 se met à jour. Aucun envoi automatique dans vos comptes. En mode gratuit,
 les pages Claude/ChatGPT permettent d'utiliser vos comptes sans crédits API.
 
+### Connecteur Edge (1.9.4)
+
+Si vos IA (Gemini, ChatGPT, Claude, Qwen) sont déjà connectées dans votre
+Microsoft Edge, l'extension **Milo — connecteur Edge** fait le pont, en
+semi-automatique strict. Installation, une seule fois :
+
+1. Dans Edge, ouvrez `edge://extensions` et activez **Mode développeur**
+   (en bas à gauche).
+2. Cliquez **Charger l'extension décompressée** et choisissez le dossier
+   `web\extension` dans le dossier de Milo (il est livré avec les mises à
+   jour ; le chemin complet est affiché dans Navigateur → Pages IA →
+   « Connecteur Edge »).
+3. Dans Milo, Navigateur → Pages IA → « Connecteur Edge » → **Générer le
+   jeton d'appairage** (affiché une seule fois).
+4. Cliquez l'icône **Milo — connecteur Edge** dans Edge, collez le jeton,
+   puis **Enregistrer et tester**. L'état dans Milo doit passer à
+   « Connecteur Edge connecté ».
+
+Ensuite, sur une tâche en canal Page IA : **« Envoyer dans Edge »** ouvre ou
+active l'onglet de l'IA dans votre Edge déjà connecté et remplit le prompt
+préparé — vous relisez et cliquez vous-même **Envoyer** dans la page de
+l'IA, Milo n'envoie jamais rien tout seul. Quand la réponse est affichée,
+**« Récupérer le résultat »** lit la dernière réponse visible dans cet
+onglet, termine la tâche et met l'assemblage à jour. Le pont reste sur ce PC
+(127.0.0.1 uniquement, jeton d'appairage requis, aucune exposition réseau) ;
+l'extension ne connaît que les sites IA connus (Gemini, ChatGPT, Claude,
+Qwen) et Milo en local, ne prend ni cookie ni mot de passe, ne lit aucun
+autre onglet et n'agit que sur vos clics dans Milo. Si l'extension est
+absente ou non appairée, Milo le dit en français simple et le copier/coller
+reste disponible. Limite honnête : les pages des IA changent parfois ; si un
+bouton ne trouve plus la zone de saisie ou la réponse, utilisez le
+copier/coller en attendant un correctif des sélecteurs.
+
 ### Importer un projet commencé
 
 Projet Milo → « Importer un projet commencé » : collez le code d'un artefact

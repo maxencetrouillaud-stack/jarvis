@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Milo — connecteur Edge</title>
+<style>
+  body { font-family: system-ui, sans-serif; width: 320px; margin: 14px; color: #1c1c28; }
+  h1 { font-size: 16px; margin: 0 0 6px; }
+  p { font-size: 13px; line-height: 1.45; }
+  label { display: block; font-size: 13px; margin: 10px 0 4px; }
+  input { width: 100%; box-sizing: border-box; padding: 7px; border: 1px solid #bbb; border-radius: 6px; }
+  button { margin-top: 12px; padding: 8px 14px; border: 0; border-radius: 8px;
+           background: #7c5cff; color: #fff; font-weight: 600; cursor: pointer; }
+  #status { font-size: 13px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<h1>Milo — connecteur Edge</h1>
+<p>Collez ici le jeton d'appairage affiché dans Milo (Navigateur → Pages IA →
+« Connecteur Edge »). Milo remplit le prompt préparé dans vos IA déjà
+connectées ; vous cliquez vous-même Envoyer. Aucun mot de passe ni cookie pris.</p>
+<label for="token">Jeton d'appairage Milo</label>
+<input id="token" type="password" autocomplete="off" placeholder="Collez le jeton ici">
+<label for="base">Adresse de Milo sur ce PC</label>
+<input id="base" type="text" value="http://127.0.0.1:8765">
+<button id="save">Enregistrer et tester</button>
+<p id="status"></p>
+<script src="popup.js"></script>
+</body>
+</html>

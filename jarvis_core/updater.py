@@ -29,7 +29,7 @@ RAW = "https://raw.githubusercontent.com/{repo}/{ref}/{path}"
 MANIFEST = "manifest.json"
 # seuls ces emplacements peuvent être écrits par une mise à jour
 ALLOWED = re.compile(r"^(?:run\.py|README\.md|install\.py|install\.ps1|[^/]+\.bat|jarvis\.ico|package\.json|"
-                     r"(?:jarvis_core|web|ui|tests|tools)/[A-Za-z0-9_./ \-]+)$")
+                     r"(?:jarvis_core|web|ui|tests|tools|extension)/[A-Za-z0-9_./ \-]+)$")
 SKIP_DIRS = {"__pycache__", "node_modules", ".git", "previous", "update-staging"}
 
 

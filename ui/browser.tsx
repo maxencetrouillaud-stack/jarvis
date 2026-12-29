@@ -32,6 +32,7 @@ export function BrowserView({ toast, active, openUrl, openSide, askJarvis, goSet
   const [side, setSide] = useState<"" | "historique" | "favoris" | "telechargements" | "pagesia">("");
   const [aiPages, setAiPages] = useState<any>(null);
   const [newPage, setNewPage] = useState({ label: "", url: "" });
+  const [edgeToken, setEdgeToken] = useState("");
   const [history, setHistory] = useState<any[]>([]);
   const [downloads, setDownloads] = useState<Resource[]>([]);
   const [frame, setFrame] = useState<string>("");
@@ -132,6 +133,14 @@ export function BrowserView({ toast, active, openUrl, openSide, askJarvis, goSet
       const out: any = await api("POST", "/api/browser/connect-window", { url });
       await loadState(); if (out.tab?.id) { setCur(out.tab.id); setTab(out.tab); }
       toast(out.message || "Fenêtre de connexion ouverte sur votre PC.");
+    } catch (e: any) { toast(e.message, "error"); }
+  };
+  const refreshAiPages = async () => setAiPages(await api("GET", "/api/milo/ai-pages").catch(() => null));
+  const makeEdgeToken = async (regenerate: boolean) => {
+    try {
+      const out: any = await api("POST", "/api/milo/edge/token", { regenerate });
+      setEdgeToken(out.token || ""); await refreshAiPages();
+      toast("Jeton d'appairage Edge affiché une seule fois : collez-le dans l'extension Milo d'Edge.");
     } catch (e: any) { toast(e.message, "error"); }
   };
   const closeConnectWindow = async () => {
@@ -268,6 +277,22 @@ export function BrowserView({ toast, active, openUrl, openSide, askJarvis, goSet
             {side === "pagesia" && <><h4>Pages IA</h4>
               <p className="muted small">{aiPages?.note || "Une page par IA. Connectez-vous une fois à chaque compte : la session reste sur ce PC. Milo ne voit ni ne stocke aucun mot de passe et n'envoie jamais rien tout seul."}</p>
               <div className="notice info slim"><Icon name="shield" size={15} /><span>Le plus simple : « Ouvrir dans mon navigateur » ouvre la page dans votre Edge habituel, là où vous êtes déjà connecté à vos IA (gardez votre onglet Edge pour ça). Milo ne prend ni vos cookies ni vos mots de passe et ne pilote pas votre Edge en cachette : il prépare le prompt, vous l'envoyez vous-même dans Edge, puis vous collez le résultat dans Milo. « Se connecter dans Milo » reste possible : une vraie fenêtre s'ouvre avec le profil séparé de Milo.</span></div>
+              <h4>Connecteur Edge</h4>
+              <p className="muted small"><b>{aiPages?.edge?.label || "Connecteur Edge non installé"}</b> — {aiPages?.edge?.note || "Extension Milo dans votre Microsoft Edge : Milo remplit le prompt préparé dans vos IA déjà connectées, vous cliquez vous-même Envoyer, puis Milo récupère la réponse sur votre demande."}</p>
+              <ol className="muted small">
+                <li>Dans Edge, ouvrez <b>edge://extensions</b> et activez <b>Mode développeur</b> (en bas à gauche).</li>
+                <li>Cliquez <b>Charger l'extension décompressée</b> et choisissez le dossier <b>web\extension</b> dans le dossier de Milo{aiPages?.edge?.extension_folder ? <> : <code>{aiPages.edge.extension_folder}</code></> : ""}.</li>
+                <li>Générez le jeton ci-dessous, cliquez l'icône <b>Milo — connecteur Edge</b> dans Edge, collez le jeton, puis <b>Enregistrer et tester</b>.</li>
+                <li>Revenez ici : l'état doit passer à « Connecteur Edge connecté ».</li>
+              </ol>
+              <span className="row small">
+                <button className="btn" onClick={refreshAiPages}>Vérifier l'état</button>
+                {!aiPages?.edge?.has_token
+                  ? <button className="btn primary" onClick={() => makeEdgeToken(false)}>Générer le jeton d'appairage</button>
+                  : <button className="btn" onClick={() => { if (window.confirm("Régénérer le jeton Edge ? L'ancien cessera de fonctionner : il faudra recoller le nouveau dans l'extension.")) makeEdgeToken(true); }}>Régénérer le jeton</button>}
+              </span>
+              {edgeToken && <label>Jeton d'appairage Edge (affiché une seule fois, à coller dans l'extension)
+                <input className="input" readOnly value={edgeToken} onFocus={(e) => e.target.select()} /></label>}
               {(aiPages?.pages || []).map((pg: any) => (
                 <div key={pg.id} className="bitem" title={pg.url}>
                   <b>{pg.label}</b><i>{pg.url.replace(/^https:\/\//, "")}</i>

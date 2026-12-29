@@ -210,7 +210,14 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
   const taskAction = async (t: any, action: string, body: any = {}) => {
     try {
       const out: any = await api("POST", `/api/milo/projects/${cur.id}/tasks/${t.id}/${action}`, body);
-      if (action === "prepare" || action === "fetch") {
+      if (action === "edge-send") {
+        setPrompts((x) => ({ ...x, [t.id]: out.prompt || "" }));
+        toast(out.message || "Prompt rempli dans Edge : cliquez vous-même Envoyer dans la page de l'IA.");
+        loadCur(cur.id);
+      } else if (action === "edge-fetch") {
+        setCur(out); loadList();
+        toast(out.edge_message || "Résultat récupéré depuis Edge : tâche terminée, assemblage mis à jour.");
+      } else if (action === "prepare" || action === "fetch") {
         setPrompts((x) => ({ ...x, [t.id]: out.prompt || "" }));
         if (out.page_url && openUrl) openUrl(out.page_url);
         toast(out.message || "Prompt préparé.");
@@ -262,6 +269,11 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
         <div className="milo-manual">
           <small className="muted">Page IA {PROVIDER_LABELS[t.provider] || t.provider} · état : {t.manual_status || t.status}.
             Milo prépare le prompt, vous décidez d'envoyer : aucun envoi automatique, aucune lecture de votre compte.</small>
+          <span className="row small">
+            <button className="btn primary" onClick={() => taskAction(t, "edge-send")}>Envoyer dans Edge</button>
+            <button className="btn" onClick={() => taskAction(t, "edge-fetch")}>Récupérer le résultat</button>
+          </span>
+          <small className="muted">Connecteur Edge : « Envoyer dans Edge » remplit le prompt dans votre Edge déjà connecté (vous cliquez vous-même Envoyer dans la page de l'IA) ; « Récupérer le résultat » lit la dernière réponse visible. Sans l'extension, le copier/coller ci-dessous reste disponible.</small>
           <span className="row small">
             <button className="btn" onClick={() => taskAction(t, "prepare")}>Préparer l'envoi</button>
             <button className="btn" onClick={() => copyPrompt(t)}>Copier le prompt</button>

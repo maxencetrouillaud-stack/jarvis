@@ -441,6 +441,16 @@ class Milo:
         self.dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._running = set()
+        # Connecteur Edge (1.9.4) : file de commandes éphémère, en mémoire
+        # seulement. Une commande n'existe que parce que Maxence vient de
+        # cliquer « Envoyer dans Edge » ou « Récupérer le résultat » dans
+        # Milo ; elle expire vite si l'extension ne répond pas, pour ne
+        # jamais remplir une page plus tard sans qu'il s'y attende.
+        self._edge_cond = threading.Condition()
+        self._edge_queue = []
+        self._edge_results = {}
+        self._edge_last_seen = 0.0
+        self._edge_waiting = 0
         threading.Thread(target=self._scheduler_loop, daemon=True,
                          name="milo-agents").start()
 
@@ -552,7 +562,7 @@ class Milo:
             pages.append(page)
         for page in pages:
             page["prefer_system_browser"] = self._prefer_system_browser(page)
-        return {"pages": pages,
+        return {"pages": pages, "edge": self.edge_status(),
                 "note": "Le plus simple : « Ouvrir dans mon navigateur » ouvre la page "
                         "dans votre Edge habituel, là où vous êtes déjà connecté à vos "
                         "IA. Milo ne prend ni vos cookies ni votre mot de passe et ne "
@@ -732,6 +742,150 @@ class Milo:
             project["status"] = "en pause"
         self._save(project)
         return project
+
+    # -------------------------------------------------- connecteur Edge (1.9.4)
+    # Extension Microsoft Edge « Milo » (web/extension/) installée par
+    # Maxence dans son Edge habituel, déjà connecté à Gemini, ChatGPT,
+    # Claude et Qwen. Pont local uniquement : l'extension interroge Milo
+    # sur 127.0.0.1 avec un jeton d'appairage. Semi-automatique strict :
+    # Milo remplit le prompt préparé dans l'onglet de l'IA, Maxence clique
+    # lui-même « Envoyer » dans la page ; la récupération de la dernière
+    # réponse visible ne se fait que sur son clic « Récupérer le résultat ».
+    # Aucun cookie, aucun mot de passe, aucun autre onglet lu, aucun envoi
+    # automatique, rien en arrière-plan sans commande explicite.
+    EDGE_SITES = {
+        "anthropic": ("claude.ai", "Claude"),
+        "openai": ("chatgpt.com", "ChatGPT"),
+        "gemini": ("gemini.google.com", "Gemini"),
+        "qwen": ("chat.qwen.ai", "Qwen"),
+    }
+
+    def edge_token(self, create=False, regenerate=False):
+        """Jeton d'appairage de l'extension Edge, dans le coffre de clés
+        (chiffré DPAPI sous Windows). Affiché une seule fois à la génération."""
+        token = self.keys.get("milo_edge_token")
+        if regenerate or (create and not token):
+            token = secrets.token_urlsafe(24)
+            self.keys.set("milo_edge_token", token)
+        return token
+
+    def check_edge_token(self, presented):
+        token = self.edge_token()
+        return bool(token) and bool(presented) and secrets.compare_digest(str(presented), token)
+
+    def edge_status(self):
+        with self._edge_cond:
+            connected = self._edge_waiting > 0 or (time.time() - self._edge_last_seen) < 25
+            last_seen = self._edge_last_seen
+        has_token = bool(self.edge_token())
+        state = "connecte" if connected else ("non_appaire" if has_token else "non_installe")
+        labels = {"connecte": "Connecteur Edge connecté",
+                  "non_appaire": "Connecteur Edge non appairé (ou Edge fermé)",
+                  "non_installe": "Connecteur Edge non installé"}
+        return {"state": state, "label": labels[state], "connected": connected,
+                "has_token": has_token, "last_seen": last_seen or None,
+                "extension_folder": str(Path(__file__).resolve().parent.parent / "web" / "extension"),
+                "note": "L'extension Milo dans votre Microsoft Edge fait le pont avec vos "
+                        "IA déjà connectées : Milo remplit le prompt préparé, vous cliquez "
+                        "vous-même Envoyer dans la page de l'IA, puis Milo récupère la "
+                        "réponse quand vous cliquez « Récupérer le résultat ». Aucun mot "
+                        "de passe ni cookie pris, aucun envoi automatique."}
+
+    def edge_poll(self, wait=20):
+        """Longue attente de l'extension : renvoie la prochaine commande
+        explicite de Maxence, ou None. Marque l'extension comme connectée."""
+        wait = max(0.0, min(25.0, float(wait or 0)))
+        deadline = time.time() + wait
+        with self._edge_cond:
+            self._edge_last_seen = time.time()
+            self._edge_waiting += 1
+            try:
+                while True:
+                    now = time.time()
+                    self._edge_queue = [c for c in self._edge_queue if c["expires"] > now]
+                    if self._edge_queue:
+                        return self._edge_queue.pop(0)
+                    left = deadline - now
+                    if left <= 0:
+                        return None
+                    self._edge_cond.wait(min(left, 5))
+                    self._edge_last_seen = time.time()
+            finally:
+                self._edge_waiting -= 1
+                self._edge_last_seen = time.time()
+
+    def edge_result(self, command_id, payload):
+        payload = payload if isinstance(payload, dict) else {}
+        result = {"ok": bool(payload.get("ok")),
+                  "message": str(payload.get("message") or "")[:500],
+                  "result": str(payload.get("result") or "")[:200000],
+                  "tab_url": str(payload.get("tab_url") or "")[:500]}
+        with self._edge_cond:
+            self._edge_last_seen = time.time()
+            self._edge_results[str(command_id)] = result
+            self._edge_cond.notify_all()
+        return {"ok": True}
+
+    def _edge_command(self, action, pid, task_id, timeout=35):
+        project = self.get(pid)
+        if not project:
+            raise ValueError("Projet Milo introuvable.")
+        task = self._find_task(project, task_id)
+        if task.get("channel") != "page":
+            raise ValueError("Cette tâche est en canal API : basculez-la en page IA d'abord.")
+        provider = task.get("provider") or ""
+        if provider not in self.EDGE_SITES:
+            raise ValueError("Le connecteur Edge connaît Gemini, ChatGPT, Claude et Qwen ; "
+                             "pour cette IA, utilisez le copier/coller.")
+        if not self.edge_token():
+            raise ValueError("Connecteur Edge non installé : installez l'extension Milo dans "
+                             "Edge et appairez-la depuis Pages IA, ou utilisez le copier/coller.")
+        status = self.edge_status()
+        if not status["connected"]:
+            raise ValueError("Connecteur Edge non appairé ou Edge fermé : ouvrez Edge, vérifiez "
+                             "l'extension Milo (jeton collé), ou utilisez le copier/coller.")
+        prep = self.prepare_task(pid, task_id, fetch=(action == "fetch"))
+        command = {"id": uuid.uuid4().hex, "action": action, "provider": provider,
+                   "label": self.EDGE_SITES[provider][1], "host": self.EDGE_SITES[provider][0],
+                   "page_url": prep["page_url"], "project_id": pid, "task_id": task_id,
+                   "prompt": prep["prompt"] if action == "fill" else prep["prompt"],
+                   "expires": time.time() + timeout}
+        with self._edge_cond:
+            self._edge_queue.append(command)
+            self._edge_cond.notify_all()
+            deadline = time.time() + timeout
+            while command["id"] not in self._edge_results:
+                left = deadline - time.time()
+                if left <= 0:
+                    self._edge_queue = [c for c in self._edge_queue if c["id"] != command["id"]]
+                    raise ValueError("L'extension Edge n'a pas répondu à temps : vérifiez qu'Edge "
+                                     "est ouvert avec l'onglet de l'IA, ou utilisez le copier/coller.")
+                self._edge_cond.wait(min(left, 5))
+            return self._edge_results.pop(command["id"]), prep
+
+    def edge_send_task(self, pid, task_id):
+        """« Envoyer dans Edge » : remplit le prompt dans l'onglet de l'IA.
+        Maxence clique lui-même Envoyer dans la page : rien n'est envoyé ici."""
+        out, prep = self._edge_command("fill", pid, task_id)
+        if not out["ok"]:
+            raise ValueError(out["message"] or "L'extension Edge n'a pas pu remplir le prompt : "
+                             "utilisez « Copier le prompt » en secours.")
+        return {"project_id": pid, "task_id": task_id, "page_url": prep["page_url"],
+                "prompt": prep["prompt"],
+                "message": out["message"] or (f"Prompt rempli dans Edge ({prep['label']}) : "
+                           "relisez-le, puis cliquez vous-même Envoyer dans la page de l'IA.")}
+
+    def edge_fetch_task(self, pid, task_id):
+        """« Récupérer le résultat » : lit la dernière réponse visible dans
+        l'onglet de l'IA, sur clic explicite, puis tâche terminée + assemblage."""
+        out, prep = self._edge_command("fetch", pid, task_id)
+        if not out["ok"] or not out["result"].strip():
+            raise ValueError(out["message"] or "Réponse pas encore prête dans Edge : attendez la "
+                             "fin de la réponse, ou collez-la vous-même dans Milo.")
+        project = self.submit_task_result(pid, task_id, out["result"])
+        return {"project": project, "message": f"Résultat récupéré depuis Edge ({prep['label']}) : "
+                "tâche terminée, assemblage mis à jour."}
+
 
     def _save_imported_file(self, project, filename, data_url):
         m = re.match(r"data:([^;,]+)?(;base64)?,(.*)$", str(data_url or ""), re.S)
