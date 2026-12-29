@@ -11,12 +11,14 @@ import { ArtifactsView } from "./artifacts";
 import { BrowserView } from "./browser";
 import { ImagesView } from "./images";
 import { ProjectsView } from "./projects";
+import { MiloView } from "./milo";
 
 const VIEWS = [
   { id: "chat", label: "Chat", icon: "chat" },
   { id: "artifacts", label: "Artefacts", icon: "artifact" },
   { id: "browser", label: "Navigateur", icon: "globe" },
   { id: "images", label: "Images", icon: "image" },
+  { id: "milo", label: "Projet Milo", icon: "sparkle" },
   { id: "projects", label: "Projets", icon: "folder" },
   { id: "memory", label: "Mémoire", icon: "memory" },
   { id: "kb", label: "Connaissances", icon: "book" },
@@ -101,9 +103,9 @@ function App() {
     return () => clearInterval(t);
   }, []);
 
-  useEffect(() => { if (state) document.title = state.settings.assistant_name || "Jarvis"; }, [state?.settings.assistant_name]);
+  useEffect(() => { if (state) document.title = state.settings.assistant_name || "Milo"; }, [state?.settings.assistant_name]);
 
-  if (fatal) return <div className="boot"><p>Impossible de joindre le moteur de Jarvis : {fatal}</p><button className="btn primary" onClick={() => location.reload()}>Réessayer</button></div>;
+  if (fatal) return <div className="boot"><p>Impossible de joindre le moteur de Milo : {fatal}</p><button className="btn primary" onClick={() => location.reload()}>Réessayer</button></div>;
   if (!state) return <div className="boot"><Orb phase="thinking" size={110} /></div>;
 
   const goDoc = (id: number) => { setFocusDoc({ id, n: Date.now() }); setView("kb"); };
@@ -134,6 +136,7 @@ function App() {
         {view === "browser" && <div className="view"><BrowserView toast={push} active openUrl={openUrl} goSettings={() => setView("settings")}
           askJarvis={(t, tab) => askJarvis(t, "page", tab)} /></div>}
         {view === "images" && <div className="view"><ImagesView toast={push} active goModels={() => setView((state.settings as any).image_provider === "gemini" ? "models" : "settings")} askJarvis={(t) => askJarvis(t)} /></div>}
+        {view === "milo" && <div className="view scroll"><MiloView toast={push} active /></div>}
         {view === "projects" && <div className="view scroll"><ProjectsView toast={push} active openConv={goConv} openUrl={goUrl}
           openArtifact={goArtifact} /></div>}
         {view === "kb" && <div className="view scroll"><KnowledgeView {...common} focusDoc={focusDoc} openTab={kbTab}

@@ -1,4 +1,4 @@
-# Jarvis — version 0.5 (application Windows à mises à jour automatiques)
+# Milo — assistant personnel local (nom interne du code : jarvis)
 
 Assistant personnel local : cerveau multi-modèles, mémoire, centre de connaissances, chercheur autonome,
 mode vocal, sphère 3D. La version 0.5 en fait une vraie application : installée une fois, elle se met ensuite
@@ -16,7 +16,7 @@ Dans PowerShell (menu Démarrer › « PowerShell »), coller :
 
 Ou, depuis un dossier de Jarvis déjà extrait : double-cliquer sur `Installer Jarvis.bat`.
 
-L'installation copie Jarvis dans `%LOCALAPPDATA%\Programs\Jarvis`, crée les raccourcis « Jarvis » sur le Bureau
+L'installation copie Jarvis dans `%LOCALAPPDATA%\Programs\Jarvis`, crée les raccourcis « Milo » sur le Bureau
 et dans le menu Démarrer (icône bleue, sans fenêtre noire), l'inscrit dans « Applications installées » de Windows
 (désinstallation possible depuis Paramètres), puis le lance. Au premier démarrage : nom de l'assistant, votre prénom,
 puis une clé API (Claude, GPT, Gemini ou Qwen) ou Ollama pour un modèle local hors ligne.
@@ -37,6 +37,53 @@ https://github.com/maxencetrouillaud-stack/jarvis. Si oui, un bandeau propose «
 Réglages › Mises à jour : vérifier maintenant, désactiver la vérification automatique.
 
 Vos données sont dans `%APPDATA%\Jarvis` (base `jarvis.db`, réglages, clés, sauvegardes).
+
+
+## Milo, mode chef de projet (panneau « Projet Milo »)
+
+Milo est le nouveau nom affiché de l'assistant (le nom interne du code, les chemins
+et vos données `%APPDATA%\Jarvis` ne changent pas, pour ne rien casser).
+
+Donnez une idée de projet dans le panneau **Projet Milo** : Milo la découpe en tâches
+**sur votre PC, sans consommer de token** (petit modèle Ollama si disponible, sinon
+règles locales), puis répartit le travail selon les forces des IA — code en volume →
+Qwen, graphismes/design → GPT, images et longs documents → Gemini, architecture,
+revue et problèmes difficiles → Claude (répartition configurable : `milo_routing`
+dans les réglages). Pour chaque tâche, Milo choisit le modèle le moins coûteux capable
+de réussir selon la difficulté estimée, vérifie le résultat localement et monte d'un
+niveau seulement si c'est insuffisant. Seules les tâches envoyées aux IA externes
+consomment leurs tokens, avec des briefs courts.
+
+Coûts sous contrôle : estimation avant lancement, plafond par projet
+(`milo_budget_project_usd`, 5 $ par défaut) et par fournisseur
+(`milo_budget_provider_usd`), validation demandée avant une étape estimée au-dessus
+du seuil (`milo_approval_threshold_usd`, 1 $ par défaut), journal des coûts. Les prix
+utilisés sont approximatifs et configurables (`milo_prices`) : vérifiez-les chez
+chaque fournisseur. Les résultats sont rangés dans `milo_projects/` (un fichier par
+tâche + `resume.md`) et un projet interrompu peut être repris sans refaire les
+tâches terminées.
+
+**Milo apprend de l'historique** (sans fine-tuning) : chaque décision de routage est
+journalisée localement (`milo_projects/journal.jsonl` : type de tâche, difficulté,
+modèle choisi, coût, succès/échec, escalades) et vous pouvez noter chaque résultat
+« Bien » / « Pas bien » dans le panneau. Des règles transparentes en déduisent des
+ajustements : un modèle qui échoue souvent sur un type de tâche est évité, et le
+niveau de départ est relevé là où les escalades se répètent. Les ajustements sont
+affichés dans le plan (« Appris de l'historique »).
+
+L'ancien choix automatique de modèle par mots-clés dans le chat est désactivé par
+défaut (réglage `milo_legacy_auto_route`, déconseillé) : les décisions sont
+désormais calculées localement par Milo.
+
+**Accès distant (Muse → Milo)** : désactivé par défaut. Pour que Muse, depuis
+votre téléphone, transmette un ordre à Milo sur ce PC : installez Tailscale sur le
+PC, mettez son adresse Tailscale dans `milo_remote_bind`, passez
+`milo_remote_enabled` à vrai, générez un jeton (route locale
+`POST /api/milo/remote/token`, stocké chiffré DPAPI) et transmettez-le à Muse par
+un canal sûr. Muse appelle alors `POST /milo/orders` avec
+`Authorization: Bearer <jeton>` et suit l'avancement par `GET /milo/orders/<id>`.
+Le PC doit être allumé. N'exposez jamais ce port sur Internet public : Milo refuse
+les adresses publiques sauf réglage explicite `milo_remote_allow_public`.
 
 ## Ce qui est terminé et testé
 

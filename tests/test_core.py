@@ -256,6 +256,11 @@ class BrainTests(Base):
         app = make_app(self.tmp, {"anthropic": fa, "gemini": fg}, default_model="anthropic:modele-a",
                        routes={"code": "gemini:modele-b"})
         c = app.store.create_conversation()
+        # Par défaut, l'ancien routage automatique est désactivé : modèle par défaut.
+        ev = run_chat(app, c["id"], "Écris une fonction Python qui trie une liste")
+        self.assertEqual([e for e in ev if e["type"] == "meta"][0]["model"], "anthropic:modele-a")
+        # Réactivé explicitement, l'ancien mécanisme retrouve son comportement.
+        app.settings.update({"milo_legacy_auto_route": True})
         ev = run_chat(app, c["id"], "Écris une fonction Python qui trie une liste")
         metas = [e for e in ev if e["type"] == "meta"]
         self.assertEqual(metas[0]["model"], "gemini:modele-b")
@@ -264,7 +269,7 @@ class BrainTests(Base):
         self.assertEqual(text_of(ev), "depuis claude")
         ev = run_chat(app, c["id"], "Salut !")
         self.assertEqual([e for e in ev if e["type"] == "meta"][0]["model"], "anthropic:modele-a")
-        app.settings.update({"auto_route": False})
+        app.settings.update({"milo_legacy_auto_route": False})
         ev = run_chat(app, c["id"], "Écris une fonction Python")
         self.assertEqual([e for e in ev if e["type"] == "meta"][0]["model"], "anthropic:modele-a")
         app.store.close()

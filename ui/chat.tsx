@@ -414,7 +414,7 @@ export function ChatView({ state, active, setPhase, phase, toast, refreshState, 
             onKeyDown={onKey} aria-label="Message" />
           <div className="composer-bar">
             <ModelSelect providers={state.providers} value={model} onChange={setModel}
-              emptyLabel={state.settings.auto_route ? "Auto — choix selon la tâche" : "Modèle par défaut"} className="select compact" />
+              emptyLabel={state.settings.milo_legacy_auto_route ? "Auto — ancien choix selon la tâche" : "Modèle par défaut"} className="select compact" />
             <div className="tools-pick" role="radiogroup" aria-label="Outil">
               {TOOLS.map(([k, l, t]) => <button key={k} role="radio" aria-checked={tool === k} className={`chip ${tool === k ? "on" : ""}`} title={t} onClick={() => setTool(k)}>
                 {k && <Icon name={{ image: "image", artifact: "artifact", web: "globe" }[k]!} size={13} />}{l}</button>)}
