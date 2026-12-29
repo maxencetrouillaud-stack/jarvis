@@ -95,6 +95,102 @@ def free_models(provider, models):
     return [m for m in (models or []) if m.lower() in allowed]
 
 
+# ------------------------------------------------- fiches points forts / faiblesses
+# Vision de Maxence : Milo connaît chaque IA — comment elle fonctionne, ses
+# points forts, ses points faibles — puis, quand un projet arrive, il divise
+# les tâches pour que chaque IA fasse son point fort, et il rassemble tout.
+# Jamais la même tâche envoyée à toutes les IA.
+# Chaque fiche note l'IA de 0 à 10 par type de tâche. Les fiches sont visibles
+# et modifiables dans Milo (onglet Modèles, « Points forts des IA ») ; les
+# modifications vivent dans le réglage milo_strengths et priment sur ces défauts.
+PROVIDER_LABELS = {
+    "anthropic": "Claude", "openai": "ChatGPT", "gemini": "Gemini",
+    "qwen": "Qwen", "ollama": "Local (Ollama)",
+}
+DEFAULT_STRENGTHS = {
+    "anthropic": {
+        "resume": "Le plus réfléchi : architecture, revue et problèmes difficiles. "
+                  "Il lit de longs contextes et explique ses choix.",
+        "forces": ["Architecture et cadrage de projet", "Revue de code et problèmes difficiles",
+                   "Raisonnement long et prudent", "Rédaction soignée"],
+        "faiblesses": ["Le plus cher des agents", "Pas de génération d'images",
+                       "Plus lent sur les gros modèles"],
+        "vitesse": "moyenne", "vitesse_score": 3,
+        "cout": "élevé (abonnement Claude ≠ crédits API, facturés à part)",
+        "limites": "Crédits API requis ; en pause en mode gratuit.",
+        "niveaux": {"1": "Haiku : rapide et pas cher, petites tâches",
+                    "2": "Sonnet : l'équilibre, la plupart des tâches",
+                    "3": "Opus : le plus fort, architecture et cas difficiles"},
+        "scores": {"architecture": 10, "code": 9.5, "design": 7, "image": 2,
+                   "longdoc": 9, "review": 10, "writing": 9, "research": 8, "general": 8.5},
+    },
+    "openai": {
+        "resume": "Le plus polyvalent côté création : graphismes, design d'interface "
+                  "et rédaction fluide.",
+        "forces": ["Graphismes et design d'interface", "Rédaction et idées créatives",
+                   "Bon code généraliste", "Images (modèles compatibles)"],
+        "faiblesses": ["Moins rigoureux que Claude en revue longue",
+                       "Coût vite élevé sur les gros modèles"],
+        "vitesse": "rapide", "vitesse_score": 4,
+        "cout": "moyen à élevé selon le niveau",
+        "limites": "Crédits API requis ; en pause en mode gratuit.",
+        "niveaux": {"1": "nano/mini : rapide et pas cher, petites tâches",
+                    "2": "modèle standard : design, rédaction, code courant",
+                    "3": "gros modèle : tâches complexes et créatives"},
+        "scores": {"architecture": 8.5, "code": 8.5, "design": 9.5, "image": 8.5,
+                   "longdoc": 7.5, "review": 8.5, "writing": 9, "research": 8.5, "general": 8},
+    },
+    "gemini": {
+        "resume": "Le champion des images et des très longs documents ; "
+                  "Helium est gratuit et marche déjà chez Maxence.",
+        "forces": ["Images et visuels", "Très longs documents et analyse",
+                   "Recherche et synthèse", "Palier gratuit (Helium)"],
+        "faiblesses": ["Code moins régulier que Qwen ou Claude",
+                       "Réponses parfois trop longues"],
+        "vitesse": "rapide", "vitesse_score": 4,
+        "cout": "gratuit pour Helium (limites de quota), payant au-delà",
+        "limites": "Quota gratuit limité ; seuls les modèles Helium sont utilisés en mode gratuit.",
+        "niveaux": {"1": "Helium / Flash-Lite : gratuit ou presque, rapide",
+                    "2": "Flash : équilibre vitesse / qualité",
+                    "3": "Pro : longs documents et analyse poussée"},
+        "scores": {"architecture": 7.5, "code": 7.5, "design": 8.5, "image": 9.5,
+                   "longdoc": 9.5, "review": 7, "writing": 8, "research": 9, "general": 7.5},
+    },
+    "qwen": {
+        "resume": "Le codeur en volume : beaucoup de code, vite et pas cher, "
+                  "avec un quota gratuit de départ.",
+        "forces": ["Code en volume, rapide", "Très bon rapport qualité / prix",
+                   "Quota gratuit de départ (flash/turbo)", "Bon en tâches générales"],
+        "faiblesses": ["Architecture et revue moins profondes que Claude",
+                       "Images et design en retrait"],
+        "vitesse": "rapide", "vitesse_score": 4,
+        "cout": "faible ; gratuit dans le quota de départ",
+        "limites": "Clé Model Studio en région Singapour ; quota gratuit limité dans le temps.",
+        "niveaux": {"1": "qwen-flash / qwen-turbo : gratuit dans le quota, code courant",
+                    "2": "qwen-plus / qwen3-coder : code plus exigeant",
+                    "3": "qwen-max : le plus fort de la famille"},
+        "scores": {"architecture": 7, "code": 9, "design": 6, "image": 5,
+                   "longdoc": 7.5, "review": 7, "writing": 7, "research": 7, "general": 7.5},
+    },
+    "ollama": {
+        "resume": "Le modèle de Maxence, sur son PC : illimité, privé, sans token. "
+                  "Il planifie, cadre et relit ; les grosses tâches partent chez les spécialistes.",
+        "forces": ["Illimité et gratuit, rien ne sort du PC", "Planification et cadrage local",
+                   "Revue et petites tâches", "Disponible hors ligne"],
+        "faiblesses": ["Petit modèle (4B) : moins fort que les grosses IA",
+                       "Pas d'images", "Vitesse selon le PC"],
+        "vitesse": "selon le PC", "vitesse_score": 3,
+        "cout": "0 (tourne sur le PC)",
+        "limites": "Qualité limitée par la taille du modèle local ; pas d'accès internet propre.",
+        "niveaux": {"1": "petit modèle local (ex. qwen3.5:4b) : planification, revue, petites tâches",
+                    "2": "modèle local moyen si installé",
+                    "3": "gros modèle local si le PC le permet"},
+        "scores": {"architecture": 5, "code": 5, "design": 3, "image": 1,
+                   "longdoc": 4.5, "review": 5, "writing": 5.5, "research": 4, "general": 6},
+    },
+}
+
+
 # Niveaux et prix approximatifs (USD par million de tokens entrée/sortie).
 # Table volontairement simple et configurable (milo_prices) : les tarifs réels
 # évoluent, vérifiez-les chez chaque fournisseur. Motif = sous-chaîne du nom
@@ -347,6 +443,138 @@ class Milo:
                 prices[pid] = rows
         return prices
 
+    # -------------------------------------------------- fiches points forts
+    def strengths(self):
+        """Fiches points forts/faiblesses par IA, modifications de Maxence incluses.
+
+        Le réglage milo_strengths peut surcharger les notes (scores 0-10 par
+        type de tâche) et les textes de chaque fiche. Tout est borné et
+        nettoyé ici : une fiche abîmée ne casse jamais la répartition.
+        """
+        import copy as _copy
+        fiches = _copy.deepcopy(DEFAULT_STRENGTHS)
+        for pid, over in (self.settings.get("milo_strengths") or {}).items():
+            if pid not in fiches or not isinstance(over, dict):
+                continue
+            for key in ("resume", "vitesse", "cout", "limites"):
+                if isinstance(over.get(key), str) and over[key].strip():
+                    fiches[pid][key] = over[key].strip()[:600]
+            for key in ("forces", "faiblesses"):
+                if isinstance(over.get(key), list) and over[key]:
+                    fiches[pid][key] = [str(x)[:200] for x in over[key] if str(x).strip()][:8]
+            for type_, score in (over.get("scores") or {}).items():
+                if type_ in TASK_TYPES:
+                    try:
+                        fiches[pid]["scores"][type_] = max(0.0, min(10.0, float(score)))
+                    except (TypeError, ValueError):
+                        pass
+        for pid, fiche in fiches.items():
+            fiche["provider"] = pid
+            fiche["label"] = PROVIDER_LABELS.get(pid, pid)
+        return fiches
+
+    def strengths_view(self):
+        """Fiches + apprentissage local, pour l'écran « Points forts des IA »."""
+        learned = self.learning()
+        fiches = self.strengths()
+        for pid, fiche in fiches.items():
+            fiche["learned"] = {
+                type_: learned["adjustments"].get(f"{type_}|{pid}")
+                for type_ in TASK_TYPES
+                if learned["adjustments"].get(f"{type_}|{pid}")}
+        return {"free_mode": self.free_mode(),
+                "types": TASK_TYPES,
+                "fiches": [fiches[pid] for pid in
+                           ("anthropic", "openai", "gemini", "qwen", "ollama") if pid in fiches],
+                "learning_notes": learned["notes"]}
+
+    def reset_learning(self):
+        """Réinitialise l'apprentissage local (réversible : journal archivé, pas effacé)."""
+        with self._lock:
+            if self.journal_path.is_file():
+                archive = self.dir / f"journal-archive-{int(time.time())}.jsonl"
+                self.journal_path.replace(archive)
+                return {"reset": True, "archive": archive.name}
+            return {"reset": True, "archive": ""}
+
+    def _rank_providers(self, task_type, difficulty, avail, prices, learned, min_tier=None):
+        """Classe les IA disponibles pour un type de tâche, de la meilleure à la moins bonne.
+
+        Score = point fort de la fiche (note /10 × 10) + petite prime de
+        vitesse − pénalité de coût + ajustement appris de l'historique.
+        En mode gratuit : seules les IA gratuites concourent, le local reçoit
+        une prime (illimité, privé) qui le met devant pour le cadrage et la
+        revue, mais Qwen garde le code et Gemini les images/longs documents.
+        Une répartition manuelle milo_routing, si Maxence en a mis une pour ce
+        type, restreint le concours à sa liste (dans son ordre en cas d'égalité).
+        """
+        fiches = self.strengths()
+        free = self.free_mode()
+        custom = []
+        if not free:
+            prefs = (self.settings.get("milo_routing") or {}).get(task_type)
+            if isinstance(prefs, list) and prefs:
+                custom = [str(p) for p in prefs]
+        pool = custom or (list(FREE_PROVIDERS) if free else list(fiches))
+        order_hint = {pid: i for i, pid in enumerate(
+            (FREE_ROUTING if free else DEFAULT_ROUTING).get(task_type, []))}
+        ranked = []
+        for pid in pool:
+            models = avail.get(pid, [])
+            if free:
+                models = free_models(pid, models)
+            if not models or pid not in fiches:
+                continue
+            chosen = choose_model(pid, models, difficulty, prices, min_tier=min_tier,
+                                  avoid=learned["avoid"].get(f"{task_type}|{pid}", ()))
+            if not chosen:
+                continue
+            model, tier, estimate = chosen
+            strength = float(fiches[pid]["scores"].get(task_type, 5))
+            adj = float((learned["adjustments"].get(f"{task_type}|{pid}") or {})
+                        .get("adjustment", 0))
+            score = strength * 10 + float(fiches[pid].get("vitesse_score", 3)) * 0.5 + adj
+            if free:
+                estimate = 0.0
+                if pid == "ollama":
+                    score += 25  # illimité et privé : cadrage/revue en local d'abord
+            else:
+                score -= min(30.0, estimate * 400)  # le coût compte, sans écraser le point fort
+            score -= order_hint.get(pid, 9) * 0.01  # départage seulement
+            if custom:
+                score -= custom.index(pid) * 0.01
+            ranked.append({"provider": pid, "label": fiches[pid]["label"], "model": model,
+                           "tier": tier, "estimate_usd": estimate, "strength": strength,
+                           "adjustment": adj, "score": round(score, 2)})
+        return sorted(ranked, key=lambda c: -c["score"])
+
+    def _why(self, task_type, cand):
+        """Une phrase simple : pourquoi cette tâche va à cette IA."""
+        label, strength = cand["label"], cand["strength"]
+        head = f"{TASK_TYPES.get(task_type, task_type)} → {label} : "
+        if cand["provider"] == "ollama" and strength < 7.5:
+            # Le local n'est pas le plus fort, mais il est illimité et privé :
+            # cadrage et revue chez lui d'abord, spécialistes en repli.
+            why = head + "en local d'abord (illimité, privé, coût 0)"
+        elif strength >= 7.5:
+            why = head + f"son point fort ({strength:g}/10)"
+            if self.free_mode() and cand["provider"] != "ollama":
+                why += ", et gratuit"
+            elif cand["provider"] == "ollama":
+                why += ", local et illimité, coût 0"
+        else:
+            why = head + f"le meilleur choix disponible ({strength:g}/10)"
+            if self.free_mode() and cand["provider"] != "ollama":
+                why += ", et gratuit"
+        if not self.free_mode() and cand["provider"] != "ollama" \
+                and cand["estimate_usd"] <= 0.01:
+            why += ", bon rapport qualité/prix"
+        if cand["adjustment"] >= 5:
+            why += ", favorisé par l'historique"
+        elif cand["adjustment"] <= -5:
+            why += ", malgré des échecs passés (aucune meilleure IA disponible)"
+        return why + "."
+
     def _local_ref(self):
         """Modèle Ollama local pour planifier sans token, ou '' s'il n'y en a pas."""
         avail = [r for r in self.brain.available() if r.startswith("ollama:")]
@@ -381,8 +609,16 @@ class Milo:
         return out
 
     def learning(self):
-        """Statistiques et ajustements déduits de l'historique (transparents)."""
-        stats, escalations = {}, {}
+        """Statistiques et ajustements déduits de l'historique (transparents).
+
+        Deux niveaux, tous deux locaux et réversibles (bouton de réinitialisation
+        dans « Points forts des IA », journal archivé) :
+        - par modèle : un modèle qui échoue souvent sur un type de tâche est évité ;
+        - par IA et type de tâche : les réussites (essais réussis, retours « Bien »)
+          favorisent l'IA pour ce type, les échecs (« Pas bien » compris) la font
+          reculer dans la répartition, sans jamais l'interdire complètement.
+        """
+        stats, escalations, by_provider = {}, {}, {}
         for e in self.journal():
             if e.get("kind") == "attempt":
                 key = (e.get("type"), e.get("provider"), e.get("model"))
@@ -390,13 +626,20 @@ class Milo:
                 st["attempts"] += 1
                 st["failures"] += 0 if e.get("ok") else 1
                 st["cost_usd"] = round(st["cost_usd"] + float(e.get("cost_usd") or 0), 6)
+                bp = by_provider.setdefault((e.get("type"), e.get("provider")),
+                                            {"successes": 0, "failures": 0})
+                bp["successes" if e.get("ok") else "failures"] += 1
                 if e.get("escalated"):
                     k2 = (e.get("type"), e.get("difficulty"))
                     escalations[k2] = escalations.get(k2, 0) + 1
-            elif e.get("kind") == "feedback" and e.get("rating") == "pas bien":
-                key = (e.get("type"), e.get("provider"), e.get("model"))
-                st = stats.setdefault(key, {"attempts": 0, "failures": 0, "cost_usd": 0.0})
-                st["failures"] += 1  # un « pas bien » compte comme un échec du modèle
+            elif e.get("kind") == "feedback" and e.get("rating") in ("bien", "pas bien"):
+                bp = by_provider.setdefault((e.get("type"), e.get("provider")),
+                                            {"successes": 0, "failures": 0})
+                bp["successes" if e.get("rating") == "bien" else "failures"] += 1
+                if e.get("rating") == "pas bien":
+                    key = (e.get("type"), e.get("provider"), e.get("model"))
+                    st = stats.setdefault(key, {"attempts": 0, "failures": 0, "cost_usd": 0.0})
+                    st["failures"] += 1  # un « pas bien » compte comme un échec du modèle
         avoid, notes = {}, []
         for (type_, provider, model), st in stats.items():
             if st["attempts"] >= 3 and st["failures"] * 2 >= st["attempts"]:
@@ -409,10 +652,32 @@ class Milo:
                 tier_bonus[(type_, difficulty)] = 1
                 notes.append(f"Niveau de départ relevé pour « {type_} » ({difficulty}) : "
                              f"{n} escalade(s) passée(s).")
+        adjustments = {}
+        for (type_, provider), bp in sorted(by_provider.items()):
+            if type_ not in TASK_TYPES or provider not in PROVIDER_LABELS:
+                continue
+            n = bp["successes"] + bp["failures"]
+            if n < 2:
+                continue
+            rate = bp["successes"] / n
+            # ±18 au plus, en douceur : il faut plusieurs résultats pour déplacer
+            # la répartition, et un retournement reste toujours possible.
+            adj = round(max(-18.0, min(18.0, (rate - 0.5) * 40 * min(1.0, n / 4))), 1)
+            if not adj:
+                continue
+            adjustments[f"{type_}|{provider}"] = {
+                "successes": bp["successes"], "failures": bp["failures"],
+                "adjustment": adj}
+            if abs(adj) >= 5:
+                verb = "favorisé" if adj > 0 else "évité"
+                notes.append(f"{PROVIDER_LABELS[provider]} {verb} pour « {TASK_TYPES[type_]} » : "
+                             f"{bp['successes']} réussite(s), {bp['failures']} échec(s) "
+                             f"dans l'historique (ajustement {adj:+g}).")
         return {"stats": [{"type": k[0], "provider": k[1], "model": k[2], **v}
                           for k, v in sorted(stats.items())],
                 "avoid": {f"{k[0]}|{k[1]}": v for k, v in avoid.items()},
                 "tier_bonus": {f"{k[0]}|{k[1]}": v for k, v in tier_bonus.items()},
+                "adjustments": adjustments,
                 "notes": notes}
 
     def feedback(self, pid, task_id, rating):
@@ -460,7 +725,7 @@ class Milo:
             avail.setdefault(pid, []).append(model)
         if self.free_mode():
             avail = {pid: free_models(pid, ms) for pid, ms in avail.items()}
-        routing, prices = self._routing(), self._prices()
+        prices = self._prices()
         learned = self.learning()
         total = 0.0
         for t in tasks:
@@ -469,22 +734,27 @@ class Milo:
             t["attempts"] = []
             t["result"] = ""
             t["cost_usd"] = 0.0
-            chosen = None
             bonus = learned["tier_bonus"].get(f"{t['type']}|{t['difficulty']}", 0)
-            for pid in routing.get(t["type"], DEFAULT_ROUTING["general"]):
-                chosen = choose_model(pid, avail.get(pid, []), t["difficulty"], prices,
-                                      min_tier=min(3, DIFFICULTY_TIER[t["difficulty"]] + bonus),
-                                      avoid=learned["avoid"].get(f"{t['type']}|{pid}", ()))
-                if chosen:
-                    t["provider"], t["model"], t["tier"] = pid, chosen[0], chosen[1]
-                    t["estimate_usd"] = 0.0 if self.free_mode() else chosen[2]
-                    break
-            if not chosen:
+            # Répartition selon les points forts : chaque tâche va à l'IA dont
+            # c'est le point fort (fiche), coût, mode gratuit, clés disponibles
+            # et historique compris. Jamais la même tâche à toutes les IA.
+            ranked = self._rank_providers(
+                t["type"], t["difficulty"], avail, prices, learned,
+                min_tier=min(3, DIFFICULTY_TIER[t["difficulty"]] + bonus))
+            t["candidates"] = ranked[:3]
+            if ranked:
+                best = ranked[0]
+                t["provider"], t["model"], t["tier"] = best["provider"], best["model"], best["tier"]
+                t["estimate_usd"] = 0.0 if self.free_mode() else best["estimate_usd"]
+                t["why"] = self._why(t["type"], best)
+            else:
                 t["provider"], t["model"], t["tier"], t["estimate_usd"] = "", "", 0, 0.0
+                t["why"] = ""
                 t["status"] = "bloquée"
                 t["error"] = "Aucune IA disponible pour cette tâche (clé manquante ou Ollama arrêté)."
             total += t.get("estimate_usd", 0.0)
         return {"idea": idea, "planner": planner, "tasks": tasks,
+                "distribution": [t["why"] for t in tasks if t.get("why")],
                 "learning_notes": learned["notes"],
                 "free_mode": self.free_mode(),
                 "estimate_usd": 0.0 if self.free_mode() else round(total, 6),
@@ -1061,7 +1331,11 @@ class Milo:
             avail.setdefault(pid, []).append(model)
         if free:
             avail = {pid: free_models(pid, ms) for pid, ms in avail.items()}
-            order = FREE_ROUTING.get(task["type"], FREE_ROUTING["general"])
+            # Replis dans l'ordre des points forts pour ce type de tâche
+            # (l'IA prévue au plan d'abord), le local illimité en dernier.
+            ranked = [c["provider"] for c in self._rank_providers(
+                task["type"], task["difficulty"], avail, prices, self.learning())]
+            order = ranked or FREE_ROUTING.get(task["type"], FREE_ROUTING["general"])
             providers = ([task["provider"]] if task["provider"] in FREE_PROVIDERS else []) + \
                 [pid for pid in order if pid != task["provider"]]
             if "ollama" in providers:  # le local, illimité, toujours en dernier repli

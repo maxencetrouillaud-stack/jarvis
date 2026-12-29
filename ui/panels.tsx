@@ -246,6 +246,83 @@ export function MemoryView({ state, active, toast, refreshState, startAdd, editI
   );
 }
 
+// ------------------------------------------------- Points forts des IA (Milo chef de projet)
+/** Fiches points forts/faiblesses de chaque IA : Milo s'en sert pour répartir
+ *  les tâches d'un projet (chaque IA fait son point fort, jamais la même tâche
+ *  pour toutes), puis il rassemble tout en résultat final. Notes modifiables
+ *  (0 à 10 par type de tâche) ; l'apprentissage local (réussites/échecs,
+ *  retours Bien/Pas bien) ajuste la répartition et se réinitialise ici. */
+function StrengthsCard({ toast, patch }: { toast: P["toast"]; patch: (p: Partial<Settings>) => void }) {
+  const [view, setView] = useState<any>(null);
+  const [draft, setDraft] = useState<Record<string, Record<string, number>>>({});
+  const load = () => api<any>("GET", "/api/milo/strengths").then((v) => {
+    setView(v);
+    const d: Record<string, Record<string, number>> = {};
+    for (const f of v.fiches) d[f.provider] = { ...f.scores };
+    setDraft(d);
+  }).catch(() => {});
+  useEffect(() => { load(); }, []);
+  if (!view) return null;
+  const save = () => {
+    const out: Record<string, any> = {};
+    for (const f of view.fiches) out[f.provider] = { scores: draft[f.provider] || f.scores };
+    patch({ milo_strengths: out });
+    toast("Fiches enregistrées : Milo répartira les prochains projets avec ces notes.");
+    setTimeout(load, 400);
+  };
+  const resetFiches = () => {
+    if (!window.confirm("Remettre les fiches points forts d'origine ? Vos notes modifiées seront perdues.")) return;
+    patch({ milo_strengths: {} });
+    toast("Fiches d'origine restaurées.");
+    setTimeout(load, 400);
+  };
+  const resetLearning = async () => {
+    if (!window.confirm("Réinitialiser l'apprentissage local de Milo ? Le journal est archivé sur ce PC, pas effacé : la répartition repart des fiches.")) return;
+    try {
+      await api("POST", "/api/milo/learning/reset", {});
+      toast("Apprentissage réinitialisé : Milo repart des fiches points forts.");
+      load();
+    } catch (e: any) { toast(e.message, "error"); }
+  };
+  return (
+    <div className="card">
+      <h3>Points forts des IA (répartition Milo)</h3>
+      <p className="muted small">Quand vous lancez un projet, Milo divise les tâches pour que chaque IA fasse
+        son point fort, puis il rassemble tout en résultat final. Jamais la même tâche envoyée à toutes les IA.
+        {view.free_mode ? " Mode gratuit actif : seuls le local, Gemini Helium et Qwen gratuit concourent, Claude et ChatGPT sont en pause." : ""}
+        {" "}Notes de 0 à 10 par type de tâche, modifiables : le plan de chaque projet explique ensuite chaque choix en une phrase.</p>
+      {view.learning_notes?.length > 0 && <p className="muted small">Appris de l'historique, sur ce PC uniquement : {view.learning_notes.join(" ")}</p>}
+      <div className="grid2">
+        {view.fiches.map((f: any) => (
+          <div key={f.provider} className="card provider">
+            <h4>{f.label}</h4>
+            <p className="muted small">{f.resume}</p>
+            <p className="small"><b>Points forts :</b> {f.forces.join(" · ")}</p>
+            <p className="small"><b>Points faibles :</b> {f.faiblesses.join(" · ")}</p>
+            <p className="muted small">Vitesse : {f.vitesse} · Coût : {f.cout}<br />Limites : {f.limites}</p>
+            <p className="muted small">Niveaux : petit — {f.niveaux["1"]} ; moyen — {f.niveaux["2"]} ; gros — {f.niveaux["3"]}.</p>
+            <div className="form">
+              {Object.entries(view.types).map(([type, label]: any) => (
+                <label key={type}>{label}
+                  {f.learned?.[type] && <small> (historique : {f.learned[type].successes} réussite(s), {f.learned[type].failures} échec(s), ajustement {f.learned[type].adjustment > 0 ? "+" : ""}{f.learned[type].adjustment})</small>}
+                  <input className="input" type="number" min={0} max={10} step={0.5}
+                    value={draft[f.provider]?.[type] ?? f.scores[type]}
+                    onChange={(e) => setDraft({ ...draft, [f.provider]: { ...(draft[f.provider] || {}), [type]: Number(e.target.value) } })} />
+                </label>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="row">
+        <button className="btn primary" onClick={save}>Enregistrer les fiches</button>
+        <button className="btn" onClick={resetFiches}>Fiches d'origine</button>
+        <button className="btn" onClick={resetLearning}>Réinitialiser l'apprentissage local</button>
+      </div>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- Modèles
 export function ModelsView({ state, setState, toast }: P) {
   const [keys, setKeys] = useState<Record<string, string>>({});
@@ -352,6 +429,8 @@ export function ModelsView({ state, setState, toast }: P) {
           </div>
         )}
       </div>
+
+      <StrengthsCard toast={toast} patch={patch} />
 
       <div className="card">
         <h3>Recherche sémantique de la mémoire</h3>

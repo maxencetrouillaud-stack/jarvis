@@ -60,6 +60,10 @@ def handle(app, method, path, q, body):
             return detail
     if path == "/api/milo/learning" and method == "GET":
         return milo.learning()
+    if path == "/api/milo/strengths" and method == "GET":
+        return milo.strengths_view()
+    if path == "/api/milo/learning/reset" and method == "POST":
+        return milo.reset_learning()
     m = re.match(r"^/api/milo/projects/([\w-]+)/feedback$", path)
     if m and method == "POST":
         b = body()

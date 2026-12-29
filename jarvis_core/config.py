@@ -107,7 +107,8 @@ DEFAULTS = {
     # --- Milo, mode chef de projet local (sans token pour Milo lui-même)
     "milo_free_mode": True,       # mode gratuit : local + paliers gratuits seulement (Claude/GPT en pause, budget 0)
     "milo_legacy_auto_route": False,  # ancien choix automatique par mots-clés : secondaire, désactivé par défaut
-    "milo_routing": {},            # répartition par type de tâche, ex. {"code": ["qwen", "anthropic"]}
+    "milo_routing": {},            # répartition manuelle par type de tâche (optionnel), ex. {"code": ["qwen", "anthropic"]}
+    "milo_strengths": {},          # fiches points forts/faiblesses modifiées par l'utilisateur (notes 0-10 par type de tâche, voir milo.py)
     "milo_prices": {},             # niveaux/prix approximatifs par fournisseur (voir milo.py)
     "milo_budget_project_usd": 5.0,     # plafond par projet (0 = pas de plafond)
     "milo_budget_provider_usd": {},     # plafonds par fournisseur, ex. {"anthropic": 2.0}

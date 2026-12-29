@@ -51,13 +51,26 @@ et vos données `%APPDATA%\Jarvis` ne changent pas, pour ne rien casser).
 
 Donnez une idée de projet dans le panneau **Projet Milo** : Milo la découpe en tâches
 **sur votre PC, sans consommer de token** (petit modèle Ollama si disponible, sinon
-règles locales), puis répartit le travail selon les forces des IA — code en volume →
-Qwen, graphismes/design → GPT, images et longs documents → Gemini, architecture,
-revue et problèmes difficiles → Claude (répartition configurable : `milo_routing`
-dans les réglages). Pour chaque tâche, Milo choisit le modèle le moins coûteux capable
-de réussir selon la difficulté estimée, vérifie le résultat localement et monte d'un
-niveau seulement si c'est insuffisant. Seules les tâches envoyées aux IA externes
+règles locales), puis répartit le travail selon les points forts de chaque IA — code
+en volume → Qwen, graphismes/design → ChatGPT, images et longs documents → Gemini,
+architecture, revue et problèmes difficiles → Claude, cadrage et revue en local en
+mode gratuit. Chaque IA fait son point fort : jamais la même tâche envoyée à toutes
+les IA. Pour chaque tâche, Milo choisit le modèle le moins coûteux capable de réussir
+selon la difficulté estimée, vérifie le résultat localement et monte d'un niveau
+seulement si c'est insuffisant. Seules les tâches envoyées aux IA externes
 consomment leurs tokens, avec des briefs courts.
+
+**Fiches points forts / faiblesses** (onglet **Modèles**, section « Points forts des
+IA ») : Milo connaît chaque IA — Claude le réfléchi (architecture, revue), ChatGPT le
+créatif (graphismes, rédaction), Gemini les images et très longs documents, Qwen le
+codeur en volume pas cher, et le modèle local Ollama, illimité et privé. Chaque fiche
+note l'IA de 0 à 10 par type de tâche (code, architecture, revue, images, design,
+longs documents, rédaction, recherche…), avec vitesse, coût, limites et niveaux de
+modèle (petit / moyen / gros). Les notes sont modifiables (`milo_strengths` dans les
+réglages) et la répartition suit vos fiches : score = point fort, moins le coût, plus
+l'ajustement appris de l'historique. Le plan de chaque projet explique chaque choix en
+une phrase simple, par exemple « Code → Qwen : son point fort (9/10), et gratuit ».
+Une répartition manuelle reste possible (`milo_routing`).
 
 **Mode gratuit (activé par défaut, réglage `milo_free_mode`)** : le mode Projet
 n'utilise que votre modèle Ollama local (illimité), Gemini Helium (palier
@@ -121,13 +134,17 @@ morceau à la place, sans rien perdre. Un projet terminé avant cette étape est
 assemblé automatiquement à sa première ouverture. Reprendre un projet dont
 les morceaux n'ont pas changé ne réassemble pas.
 
-**Milo apprend de l'historique** (sans fine-tuning) : chaque décision de routage est
-journalisée localement (`milo_projects/journal.jsonl` : type de tâche, difficulté,
-modèle choisi, coût, succès/échec, escalades) et vous pouvez noter chaque résultat
-« Bien » / « Pas bien » dans le panneau. Des règles transparentes en déduisent des
-ajustements : un modèle qui échoue souvent sur un type de tâche est évité, et le
-niveau de départ est relevé là où les escalades se répètent. Les ajustements sont
-affichés dans le plan (« Appris de l'historique »).
+**Milo apprend de l'historique** (sans fine-tuning, rien ne sort du PC) : chaque
+décision de routage est journalisée localement (`milo_projects/journal.jsonl` : type
+de tâche, difficulté, modèle choisi, coût, succès/échec, escalades) et vous pouvez
+noter chaque résultat « Bien » / « Pas bien » dans le panneau. Des règles
+transparentes en déduisent des ajustements : une IA qui réussit souvent un type de
+tâche y est favorisée, une IA qui le rate souvent y recule (sans jamais être
+interdite), un modèle qui échoue souvent est évité, et le niveau de départ est relevé
+là où les escalades se répètent. Les ajustements sont affichés dans le plan (« Appris
+de l'historique ») et sur chaque fiche. Tout est réversible : le bouton
+« Réinitialiser l'apprentissage local » (onglet Modèles) archive le journal et Milo
+repart des fiches.
 
 L'ancien choix automatique de modèle par mots-clés dans le chat est désactivé par
 défaut (réglage `milo_legacy_auto_route`, déconseillé) : les décisions sont
