@@ -1,5 +1,5 @@
-"""Tests de l'espace de travail (0.7) : socle commun, artefacts, navigateur, images, missions multi-outils et leurs
-communications réelles (faux fournisseurs au format de fil des vrais, pages servies localement, vrai Chromium)."""
+"""Tests de l'espace de travail : socle commun, artefacts et images (services internes du
+visualiseur), navigateur sans chercheur (faux fournisseurs, pages locales, vrai Chromium)."""
 import json
 import re
 import sys
@@ -12,15 +12,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from fakes import Fake, FakeCloudflare, FakeComfy, FakeImages, FakeScience, FakeWeb, png  # noqa: E402
+from fakes import Fake, FakeCloudflare, FakeComfy, FakeImages, FakeWeb, png  # noqa: E402
 from test_core import Base, blob, text_of  # noqa: E402
 from jarvis_core import artifacts as art  # noqa: E402
 from jarvis_core.browser import Browser, BrowserError, Chromium, Reader, classify_input, read_html  # noqa: E402
-from jarvis_core.collect import Wikipedia  # noqa: E402
-from jarvis_core.missions import detect  # noqa: E402
+from jarvis_core.webfetch import Wikipedia  # noqa: E402
 from jarvis_core.providers import REGISTRY  # noqa: E402
 from jarvis_core.server import App, serve  # noqa: E402
-from jarvis_core.tools import Context, NeedsApproval, Registry, Tool, ToolError  # noqa: E402
 from jarvis_core.workspace import EventBus  # noqa: E402
 
 try:
@@ -36,9 +34,9 @@ HTML_APP = """<!doctype html><html lang="fr"><head><title>Compteur</title><style
 BROKEN_APP = HTML_APP.replace("let n=0;", "let n=0; inexistante();")
 
 
-def studio_app(tmp, fakes=None, kb_options=None, **settings):
+def studio_app(tmp, fakes=None, options=None, **settings):
     fakes = fakes or {}
-    app = App(Path(tmp), kb_options or {})
+    app = App(Path(tmp), options or {})
     provs = {pid: {"enabled": pid in fakes, "base_url": fakes[pid].url if pid in fakes else "http://127.0.0.1:9"}
              for pid in REGISTRY}
     app.settings.update({"providers": provs, "memory_auto_extract": False, **settings})
@@ -66,9 +64,9 @@ class Foundation(Base):
         th = threading.Thread(target=lambda: got.extend(bus.since(0, 5)))
         th.start()
         time.sleep(0.1)
-        bus.publish("mission", mission_id=1, kind="plan")
+        bus.publish("browser", tab_id="t1", action="ouvert")
         th.join(3)
-        self.assertEqual(got[0]["topic"], "mission")
+        self.assertEqual(got[0]["topic"], "browser")
         for i in range(8):
             bus.publish("agent", n=i)
         self.assertEqual(len(bus.since(0, 0)), 5)            # tampon borné
@@ -130,30 +128,6 @@ class Foundation(Base):
         app.backups.restore(name)
         self.assertIsNotNone(app.ws.resource_path(kept["id"])[0])
         app.close()
-
-    def test_registry_limits_retries_and_approval(self):
-        reg = Registry()
-        calls = []
-
-        def flaky(ctx, x=0):
-            calls.append(x)
-            if len(calls) < 2:
-                raise ToolError("panne passagère")
-            return {"summary": "ok", "text": str(x)}
-        reg.register(Tool("t.flaky", "Instable", "chercheur", "test", flaky, retries=1))
-        reg.register(Tool("t.slow", "Lent", "chercheur", "test", lambda ctx: time.sleep(3), timeout=0.3))
-        reg.register(Tool("t.sens", "Sensible", "chercheur", "test", lambda ctx: {"summary": "fait"}, sensitive=True))
-        ctx = Context(None)
-        res, attempts = reg.run("t.flaky", {"x": 4}, ctx)
-        self.assertEqual((res["text"], attempts), ("4", 2))
-        with self.assertRaises(ToolError):
-            reg.run("t.slow", {}, Context(None))
-        with self.assertRaises(NeedsApproval):
-            reg.run("t.sens", {}, ctx)
-        ctx.approved.add("tool:t.sens")
-        self.assertEqual(reg.run("t.sens", {}, ctx)[0]["summary"], "fait")
-        with self.assertRaises(ToolError):
-            reg.run("inconnu", {}, ctx)
 
 
 # ============================================================================ artefacts
@@ -267,7 +241,7 @@ class BrowserTests(Base):
         super().tearDown()
 
     def app(self, **kw):
-        return studio_app(self.tmp, kb_options={"allow_private": True,
+        return studio_app(self.tmp, options={"allow_private": True,
                                                 "wikipedia": Wikipedia(self.web.url + "/w/api.php", True), **kw},
                           browser_engine="lecture")
 
@@ -303,10 +277,10 @@ class BrowserTests(Base):
         self.assertEqual(back["title"], "Treuils électriques")
         fwd = b.step(t["id"], 1)
         self.assertEqual(fwd["title"], "Autre")
-        s = b.navigate(t["id"], "treuil levage")       # recherche sans clé Brave : Wikipédia seulement, et c'est dit
+        s = b.navigate(t["id"], "treuil levage")       # mode lecture : Wikipédia seulement, sans clé ni token
         self.assertEqual(s["kind"], "recherche")
         self.assertEqual(s["doc"]["results"][0]["title"], "Treuil — Wikipédia")
-        self.assertIn("Brave", s["doc"]["note"])
+        self.assertEqual(s["doc"]["note"], "")
         hist = app.ws.history()
         self.assertTrue(any(h["title"] == "Autre" for h in hist))
         app.ws.add_favorite(self.web.url + "/treuil", "Treuils")
@@ -326,26 +300,18 @@ class BrowserTests(Base):
         r = b.download(self.web.url + "/notice.zip")
         self.assertEqual((r["kind"], r["title"]), ("telechargement", "notice.zip"))
         self.assertTrue((app.home / "telechargements" / "notice.zip").exists())
-        with self.assertRaises(Exception):
-            b.download(self.web.url + "/notice.zip", by_agent=True)     # un agent ne télécharge pas sans accord
         app.close()
 
-    def test_agent_respects_robots_and_brave_search(self):
-        sci = FakeScience()
-        sci.brave = [{"title": "Treuils", "url": self.web.url + "/treuil"}]
-        app = self.app(endpoints=sci.endpoints())
+    def test_reader_search_is_wikipedia_only_and_local_network_refused(self):
+        app = self.app()
         b = app.browser
-        with self.assertRaises(Exception) as e:
-            b.agent_read(self.web.url + "/prive")
-        self.assertIn("robots.txt", str(e.exception))
-        c = b.agent_read(self.web.url + "/treuil", mission_id=None)
-        self.assertIn("500 kg", c["text"])
-        self.assertEqual(b.get(c["tab_id"]).owner, "agent")
-        app.keys.set("brave", "cle-brave")
         res, notes = b.search("treuil électrique")
-        self.assertEqual(res[0]["provider"], "Brave Search")
+        self.assertEqual([r["provider"] for r in res], ["Wikipédia"])
         self.assertEqual(notes, [])
-        sci.stop()
+        # sans allow_private, une adresse du réseau local est refusée (redirections comprises)
+        from jarvis_core.webfetch import WebError, fetch
+        with self.assertRaises(WebError):
+            fetch(self.web.url + "/treuil", allow_private=False, timeout=5)
         app.close()
 
     def test_chromium_status_is_honest(self):
@@ -528,7 +494,7 @@ class Images(Base):
             else:
                 sys.modules["PIL"] = saved
 
-    def test_generate_edit_and_gallery(self):
+    def test_generate_edit_and_upload(self):
         app = self.app()
         im = app.images
         out = im.generate("Milo, génère-moi une maison moderne", "3d", "paysage", "2K", 2)
@@ -575,254 +541,27 @@ class Images(Base):
         app.close()
 
 
-# ============================================================================ missions
-def llm(log=None, page_quote="Un treuil électrique de 500 kg convient à la plupart des ateliers"):
-    log = log if log is not None else []
-
-    def script(b):
-        s = blob(b)
-        if "Tu crées un ARTEFACT" in s:
-            log.append("create")
-            imgs = re.findall(r"- jarvis-image:(\d+) —", s)     # liste « Images disponibles » transmise au modèle
-            img = f'<img src="jarvis-image:{imgs[0]}" alt="illustration">' if imgs else ""
-            return "TITRE: Compteur de levage\nTYPE: html\n```html\n" + HTML_APP.replace("<p id", img + "<p id") + "\n```"
-        if "Tu modifies un artefact" in s:
-            log.append("edit")
-            if "Corrige ces erreurs" in s:
-                return "<<<<<<< CHERCHER\nlet n=0; inexistante();\n=======\nlet n=0;\n>>>>>>> REMPLACER"
-            return '<<<<<<< CHERCHER\n<h1 id="titre">Compteur</h1>\n=======\n<h1 id="titre">Compteur rouge</h1>\n>>>>>>> REMPLACER'
-        if "Tu prépares une recherche web" in s:
-            log.append("queries")
-            return '{"requetes": ["treuil électrique 500 kg"], "scientifique": false}'
-        if "Tu es le chercheur de Milo" in s:
-            log.append("notes")
-            if "500 kg" in s:
-                return json.dumps([{"info": "Un treuil de 500 kg suffit en atelier", "citation": page_quote},
-                                   {"info": "Inventé", "citation": "phrase qui n'existe pas dans la page du tout"}],
-                                  ensure_ascii=False)
-            return "[]"
-        if "Tu es le vérificateur de Milo" in s:
-            log.append("compare")
-            return '{"points": [{"info": "500 kg suffit", "sources": [1], "statut": "confirmée"}]}'
-        if "Tu planifies une mission" in s:
-            log.append("plan")
-            return json.dumps({"objectif": "Application sur les treuils", "etapes": [
-                {"outil": "web.research", "consigne": "Trouver les caractéristiques des treuils électriques"},
-                {"outil": "image.generate", "consigne": "Illustration d'un treuil électrique d'atelier"},
-                {"outil": "artifact.create", "consigne": "Application présentant les treuils avec l'illustration"}]},
-                ensure_ascii=False)
-        if "Tes agents viennent d'exécuter une mission" in s:
-            log.append("synth")
-            return "Voici la synthèse : un treuil de 500 kg suffit [W1]. Source fantôme [W7]."
-        if "Classe la demande" in s:
-            log.append("intent")
-            return '{"image": true, "modifier_image": false, "artefact": false, "modifier_artefact": false, "web": false}'
-        log.append("chat")
-        return "Réponse simple."
-    return script
-
-
-class Missions(Base):
-    def setUp(self):
-        super().setUp()
-        self.gi = FakeImages()
-        self.web = FakeWeb()
-        self.web.pages["/treuil"] = ("text/html; charset=utf-8", PAGE.encode())
-        self.sci = FakeScience()
-        self.sci.brave = [{"title": "Treuils", "url": self.web.url + "/treuil"}]
-
-    def tearDown(self):
-        self.gi.stop()
-        self.web.stop()
-        self.sci.stop()
-        super().tearDown()
-
-    def app(self, log=None, **settings):
-        f = self.fake("anthropic", llm(log))
-        app = studio_app(self.tmp, {"anthropic": f}, {"allow_private": True, "endpoints": self.sci.endpoints(),
-                                                      "wikipedia": Wikipedia(self.web.url + "/w/api.php", True)},
-                         default_model="anthropic:modele-a", browser_engine="lecture", **settings)
-        app.settings.update({"providers": {"gemini": {"base_url": self.gi.url, "enabled": False}}, "image_provider": "gemini"})
-        app.keys.set("gemini", "cle-test")
-        app.keys.set("brave", "cle-brave")
-        return app
-
-    def chat(self, app, cid, text, **opts):
-        return list(app.brain.chat(cid, text, "auto", None, opts))
-
-    def test_intent_detection(self):
-        for text, want in [
-            ("Milo, génère-moi une maison moderne en 3D.", None),               # ambigu : classé par le modèle
-            ("Crée un logo pour mon projet.", ["image"]),
-            ("Transforme cette pièce mécanique en rendu réaliste.", ["image"]),
-            ("Fais-moi une illustration technique de ce mécanisme.", ["image"]),
-            ("Crée-moi une application présentant les dernières technologies automobiles.", ["artifact", "web"]),
-            ("Fais-moi une simulation d'un pendule", ["artifact"]),
-            ("Compare les prix des imprimantes 3D", ["web"]),
-            ("Quelle est la formule du moment quadratique ?", []),
-            ("Je suis passé à SolidWorks 2025", []),
-            ("Explique-moi la RDM", []),
-        ]:
-            with self.subTest(text):
-                needs, sure, _ = detect(text)
-                if want is None:
-                    self.assertFalse(sure)
-                else:
-                    self.assertEqual(sorted(needs), sorted(want))
-        self.assertEqual(detect("Change la couleur du bouton en rouge", open_artifact="Compteur")[0], ["artifact_edit"])
-        self.assertEqual(detect("Modifie cette image en ajoutant un autre personnage", last_image=3)[0], ["image_edit"])
-        self.assertEqual(detect("Crée une application avec des illustrations de voitures")[0], ["image", "artifact"])
-
-    def test_image_request_in_chat(self):
-        log = []
-        app = self.app(log)
-        c = app.store.create_conversation()
-        ev = self.chat(app, c["id"], "Milo, génère-moi une maison moderne en 3D.")
-        self.assertIn("intent", log)                                   # ambigu : le modèle a tranché
-        done = [e for e in ev if e["type"] == "done"][0]
-        self.assertEqual(len(done["meta"]["images"]), 1)
-        self.assertIn("Enregistrer", done["content"])
-        kinds = [e.get("kind") for e in ev if e["type"] == "mission"]
-        self.assertEqual(kinds[0], "plan")
-        self.assertIn("done", kinds)
-        conv = app.store.get_conversation(c["id"])
-        self.assertEqual(conv["messages"][-1]["meta"]["images"], done["meta"]["images"])
-        # « modifie cette image » : l'image précédente est envoyée au générateur
-        ev2 = self.chat(app, c["id"], "Modifie cette image en ajoutant un autre personnage")
-        d2 = [e for e in ev2 if e["type"] == "done"][0]
-        self.assertEqual(app.ws.resource(d2["meta"]["images"][0])["meta"]["parent"], done["meta"]["images"][0])
-        app.close()
-
-    def test_artifact_create_verify_and_edit_from_chat(self):
-        log = []
-        app = self.app(log, mission_runtime_check=HAS_PW)
-        c = app.store.create_conversation()
-        ev = self.chat(app, c["id"], "Crée-moi un outil compteur pour l'atelier")
-        done = [e for e in ev if e["type"] == "done"][0]
-        aid = done["meta"]["artifacts"][0]
-        a = app.artifacts.get(aid)
-        self.assertEqual((a["title"], a["kind"], a["conv_id"]), ("Compteur de levage", "html", c["id"]))
-        steps = done["meta"]["mission"]["steps"]
-        self.assertEqual([s["label"] for s in steps], ["Création d'artefact", "Contrôle de l'artefact"])
-        self.assertTrue(steps[1]["summary"].startswith("Contrôle réussi"), steps[1])
-        if HAS_PW:
-            self.assertIn("navigateur isolé", steps[1]["summary"])
-        # modification dans la conversation, l'artefact étant ouvert à droite
-        ev = self.chat(app, c["id"], "Change le titre en rouge", artifact_id=aid)
-        a2 = app.artifacts.get(aid)
-        self.assertEqual(a2["version"], 2)
-        self.assertIn("Compteur rouge", a2["content"])
-        self.assertTrue(any(e.get("kind") == "artifact" for e in ev if e["type"] == "mission"))
-        # un élément sélectionné dans l'aperçu impose la modification de cet artefact
-        sel = {"selector": "#plus", "html": '<button id="plus">Ajouter</button>'}
-        self.chat(app, c["id"], "Rends ce bouton plus grand", artifact_id=aid, selection=sel)
-        last = [b for b in self.fakes[0].requests if b[0] == "POST"][-1][3]
-        self.assertIn("#plus", blob(last))
-        app.close()
-
-    @unittest.skipUnless(HAS_PW, "Playwright absent")
-    def test_verifier_fixes_runtime_error(self):
-        app = self.app()
-        a = app.artifacts.create("Cassé", "html", BROKEN_APP)
-        mid = app.missions.launch("Contrôle", needs=["artifact_edit"], steps=[{"tool": "artifact.verify"}],
-                                  artifact_id=a["id"])
-        wait(lambda: app.missions.get(mid)["status"] not in ("en cours", "en attente"), 90)
-        m = app.missions.get(mid)
-        st = m["plan"]["steps"][0]
-        self.assertEqual(st["result"]["data"]["fixes"], 1)
-        self.assertTrue(st["result"]["data"]["ok"], st)
-        self.assertNotIn("inexistante", app.artifacts.get(a["id"])["content"])
-        app.close()
-
-    def test_web_research_mission_with_verified_quotes(self):
-        log = []
-        app = self.app(log)
-        c = app.store.create_conversation()
-        ev = self.chat(app, c["id"], "Cherche sur internet quelle capacité de treuil choisir pour un atelier")
-        done = [e for e in ev if e["type"] == "done"][0]
-        src = done["meta"]["web_sources"]
-        self.assertEqual(src[0]["url"], self.web.url + "/treuil")
-        self.assertEqual(src[0]["quotes"], 1)                # la citation inventée a été écartée
-        self.assertIn("[W1]", done["content"])
-        self.assertIn("[W7] sans source", done["content"])  # citation fantôme signalée par le contrôle
-        step = app.missions.get(done["meta"]["mission_id"])["plan"]["steps"][0]
-        pts = step["result"]["data"]["points"]
-        self.assertEqual(pts[0]["statut"], "source unique")  # « confirmée » refusé : une seule source
-        self.assertEqual(app.ws.resources("source")[0]["url"], self.web.url + "/treuil")
-        tabs = app.browser.list()
-        self.assertTrue(any(t["owner"] == "agent" for t in tabs))   # l'agent a navigué dans des onglets visibles
-        log_actions = [r["action"] for r in app.ws.agent_log(done["meta"]["mission_id"])]
-        self.assertTrue(any(a.startswith("Lecture") for a in log_actions))
-        app.close()
-
-    def test_multi_tool_mission_passes_results_between_agents(self):
-        log = []
-        app = self.app(log, mission_runtime_check=False)
-        pid = app.ws.ensure_project("Treuil")
-        c = app.store.create_conversation()
-        app.ws.set_conversation_project(c["id"], pid)
-        ev = self.chat(app, c["id"], "Crée-moi une application présentant les dernières technologies de treuils "
-                                     "avec des illustrations")
-        self.assertIn("plan", log)
-        done = [e for e in ev if e["type"] == "done"][0]
-        labels = [s["label"] for s in done["meta"]["mission"]["steps"]]
-        self.assertEqual(labels, ["Recherche web vérifiée", "Génération d'image", "Création d'artefact",
-                                  "Contrôle de l'artefact"])
-        aid = done["meta"]["artifacts"][0]
-        img = done["meta"]["images"][0]
-        a = app.artifacts.get(aid)
-        self.assertIn(f"jarvis-image:{img}", a["content"])            # l'image du concepteur est dans l'artefact
-        create_body = [blob(r[3]) for r in self.fakes[0].requests if r[0] == "POST" and "Tu crées un ARTEFACT" in blob(r[3])][0]
-        self.assertIn("500 kg", create_body)                          # les résultats du chercheur aussi
-        d = app.ws.project_detail(pid)
-        self.assertEqual((d["counts"]["artifacts"], d["counts"]["images"], d["counts"]["sources"]), (1, 1, 1))
-        self.assertEqual(app.missions.list(project_id=pid)[0]["progress"], 100)
-        app.close()
-
-    def test_sensitive_action_waits_for_approval_and_resume(self):
-        app = self.app()
-        self.web.pages["/notice.zip"] = ("application/zip", b"PK\x03\x04contenu")
-        mid = app.missions.launch("Télécharger la notice", needs=["web"],
-                                  steps=[{"tool": "web.download", "args": {"url": self.web.url + "/notice.zip"}}])
-        wait(lambda: app.missions.get(mid)["status"] == "en attente")
-        st = app.missions.get(mid)["plan"]["steps"][0]
-        self.assertEqual(st["state"], "autorisation")
-        self.assertFalse((app.home / "telechargements" / "notice.zip").exists())
-        app.missions.decide(mid, "autoriser")
-        wait(lambda: app.missions.get(mid)["status"] == "terminée")
-        self.assertTrue((app.home / "telechargements" / "notice.zip").exists())
-        # refus : l'étape n'est pas exécutée
-        mid2 = app.missions.launch("Télécharger", needs=["web"],
-                                   steps=[{"tool": "web.download", "args": {"url": self.web.url + "/notice.zip"}}])
-        wait(lambda: app.missions.get(mid2)["status"] == "en attente")
-        app.missions.decide(mid2, "refuser")
-        wait(lambda: app.missions.get(mid2)["status"] == "terminée")
-        self.assertEqual(app.missions.get(mid2)["plan"]["steps"][0]["state"], "refusée")
-        # échec puis reprise à partir de l'étape en échec
-        self.gi.fail = (500, "panne")
-        mid3 = app.missions.launch("Image", needs=["image"], steps=[{"tool": "image.generate", "consigne": "un treuil"}])
-        wait(lambda: app.missions.get(mid3)["status"] == "échec", 30)
-        self.gi.fail = None
-        app.missions.resume(mid3)
-        wait(lambda: app.missions.get(mid3)["status"] == "terminée", 30)
-        self.assertEqual(len(app.ws.resources("image", mission_id=mid3)), 1)
-        app.close()
-
-    def test_plain_question_stays_a_normal_answer(self):
-        log = []
-        app = self.app(log)
-        c = app.store.create_conversation()
-        ev = self.chat(app, c["id"], "Quelle est la formule du moment quadratique d'une section rectangulaire ?")
-        self.assertFalse([e for e in ev if e["type"] == "mission"])
-        self.assertEqual(text_of(ev), "Réponse simple.")
-        self.assertNotIn("intent", log)            # aucun appel de classement pour une question ordinaire
-        app.settings.update({"mission_auto_tools": False})
-        ev = self.chat(app, c["id"], "Crée un logo pour mon projet.")
-        self.assertFalse([e for e in ev if e["type"] == "mission"])
+# ============================================================================ artefacts : service interne
+class ArtifactService(Base):
+    def test_generate_and_edit_without_missions(self):
+        def script(b):
+            txt = blob(b)
+            if "Tu crées un ARTEFACT" in txt:
+                return "TITRE: Compteur de levage\nTYPE: html\n```html\n" + HTML_APP + "\n```"
+            if "Tu modifies un artefact" in txt:
+                return ('<<<<<<< CHERCHER\n<h1 id="titre">Compteur</h1>\n=======\n'
+                        '<h1 id="titre">Compteur rouge</h1>\n>>>>>>> REMPLACER')
+            return "Réponse simple."
+        f = self.fake("anthropic", script)
+        app = studio_app(self.tmp, {"anthropic": f}, default_model="anthropic:modele-a")
+        a = app.artifacts.generate("anthropic:modele-a", "Un compteur de levage")
+        self.assertEqual((a["title"], a["version"]), ("Compteur de levage", 1))
+        out = app.artifacts.edit("anthropic:modele-a", a["id"], "Mets le titre en rouge")
+        self.assertEqual(out["version"], 2)
+        self.assertIn("Compteur rouge", out["content"])
         app.close()
 
 
-# ============================================================================ HTTP
 class Http(Base):
     def test_sandbox_media_events_and_routes(self):
         app = studio_app(self.tmp)
@@ -840,8 +579,12 @@ class Http(Base):
                     return r.status, r.headers, r.read()
             except urllib.error.HTTPError as e:
                 return e.code, e.headers, e.read()
-        st, _, raw = call("POST", "/api/artifacts", {"title": "Compteur", "kind": "html", "content": HTML_APP})
-        a = json.loads(raw)
+        a = app.artifacts.create("Compteur", "html", HTML_APP)
+        self.assertEqual(call("GET", "/api/artifacts")[0], 404)      # bibliothèque autonome retirée (0.9.0)
+        self.assertEqual(call("POST", "/api/artifacts", {"title": "X", "kind": "html", "content": HTML_APP})[0], 404)
+        self.assertEqual(call("GET", "/api/images")[0], 404)         # galerie autonome retirée
+        self.assertEqual(call("GET", "/api/missions")[0], 404)
+        self.assertEqual(call("GET", "/api/tools")[0], 404)
         st, _, raw = call("GET", f"/api/artifacts/{a['id']}")
         url = json.loads(raw)["sandbox_url"]
         st, hd, body = call("GET", url, headers={})
@@ -880,7 +623,10 @@ class Http(Base):
         th.join(10)
         self.assertTrue(got and got[0]["topic"] == "artifact")
         st, _, raw = call("GET", "/api/studio")
-        self.assertIn("artifact.create", [t["name"] for t in json.loads(raw)["tools"]])
+        studio = json.loads(raw)
+        self.assertIn("images", studio)
+        self.assertNotIn("tools", studio)
+        self.assertNotIn("agents", studio)
         httpd.shutdown()
         httpd.server_close()
         app.close()

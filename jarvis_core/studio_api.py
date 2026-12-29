@@ -1,4 +1,10 @@
-"""Routes HTTP de l'espace de travail : projets, ressources, artefacts, navigateur, images, missions, agents."""
+"""Routes HTTP de l'espace de travail : projets, ressources, navigateur, et services internes
+artefacts/images (visualiseur du chat et du projet, images affichées).
+
+0.9.0 : plus d'onglets Images/Artefacts autonomes ni de missions/outils du chat.
+Les routes de bibliothèque/galerie (liste des artefacts, galerie d'images, envoi à la
+bibliothèque, missions, outils, journal des agents) sont retirées ; il reste l'accès
+par identifiant, l'export, la modification d'un artefact ouvert et la génération d'images."""
 import base64
 import binascii
 import io
@@ -8,9 +14,8 @@ import zipfile
 
 from .artifacts import KINDS as ARTIFACT_KINDS, ArtifactError
 from .browser import BrowserError, SEARCH_PAGES
-from .collect import CollectError
+from .webfetch import WebError
 from .images import ImageError
-from .tools import AGENTS
 
 
 class Bad(Exception):
@@ -48,7 +53,7 @@ def _pid(v):
 
 
 def studio_state(app):
-    return {"tools": app.missions.registry.describe(), "agents": AGENTS, "artifact_kinds": ARTIFACT_KINDS,
+    return {"artifact_kinds": ARTIFACT_KINDS,
             "workspace": app.ws.stats(), "images": app.images.state(), "browser": app.browser.engines(),
             "search_pages": {k: v[0] for k, v in SEARCH_PAGES.items()}}
 
@@ -101,9 +106,7 @@ def handle(app, method, path, q, body):
         if not ws.project(pid):
             raise Bad(404, "Projet introuvable")
         if not sub and method == "GET":
-            d = ws.project_detail(pid)
-            d["missions"] = app.missions.list(project_id=pid, limit=30)
-            return d
+            return ws.project_detail(pid)
         if not sub and method == "PATCH":
             try:
                 return ws.update_project(pid, body())
@@ -118,15 +121,6 @@ def handle(app, method, path, q, body):
             return ws.project_detail(pid)
         if sub == "/export" and method == "GET":
             return Raw(project_export(app, pid), "application/zip", _slug(ws.project(pid)["name"]) + ".zip")
-        if sub == "/missions" and method == "POST":
-            b = body()
-            needs = [n for n in (b.get("needs") or []) if n in ("web", "image", "artifact")] or None
-            try:
-                mid = app.missions.launch(str(b.get("goal") or ""), project_id=pid, requested=b.get("model") or "auto",
-                                          needs=needs)
-            except ValueError as e:
-                raise Bad(400, str(e)) from None
-            return app.missions.view(mid)
 
     # conversation ↔ projet
     m = re.match(r"^/api/conversations/([\w-]+)/project$", path)
@@ -143,8 +137,7 @@ def handle(app, method, path, q, body):
     if m and method == "GET":   # ressources produites dans une conversation (panneau de droite)
         cid = m.group(1)
         return {"project_id": ws.conversation_project(cid), "artifacts": app.artifacts.list(conv_id=cid, limit=30),
-                "images": ws.resources("image", conv_id=cid, limit=30),
-                "missions": [x for x in app.missions.list(limit=200) if x["conv_id"] == cid][:20]}
+                "images": ws.resources("image", conv_id=cid, limit=30)}
 
     # ------------------------------------------------------------------ ressources
     if path == "/api/resources" and method == "GET":
@@ -155,7 +148,7 @@ def handle(app, method, path, q, body):
         kinds = kind.split(",") if kind else None
         saved = {"1": True, "0": False}.get(arg("saved"))
         return ws.resources(kinds, _pid(arg("project_id")) if arg("project_id") else None, saved,
-                            _int(arg("mission_id")), arg("conv_id") or None, min(500, _int(arg("limit"), 200)),
+                            None, arg("conv_id") or None, min(500, _int(arg("limit"), 200)),
                             arg("q") or None)
     m = re.match(r"^/api/resources/(\d+)(/[\w-]+)?$", path)
     if m:
@@ -174,29 +167,8 @@ def handle(app, method, path, q, body):
         if not sub and method == "DELETE":
             ws.delete_resource(rid)
             return {"ok": True}
-        if sub == "/to-library" and method == "POST":
-            # source web validée par l'utilisateur → bibliothèque technique (avec son accord explicite : ce clic)
-            if r["kind"] != "source" or not r.get("url"):
-                raise Bad(400, "Seule une source web peut être ajoutée à la bibliothèque")
-            try:
-                jid = app.kbs.submit_url(r["url"])
-            except (CollectError, ValueError) as e:
-                raise Bad(400, str(e)) from None
-            ws.log("jarvis", "Source envoyée à la bibliothèque", r["url"])
-            return {"ok": True, "job": jid}
 
     # ------------------------------------------------------------------ artefacts
-    if path == "/api/artifacts" and method == "GET":
-        return app.artifacts.list(_pid(arg("project_id")) if arg("project_id") else None, arg("q") or None,
-                                  arg("conv_id") or None)
-    if path == "/api/artifacts" and method == "POST":
-        b = body()
-        try:
-            return app.artifacts.create(str(b.get("title") or "Sans titre"), str(b.get("kind") or "html"),
-                                        str(b.get("content") or ""), _pid(b.get("project_id")), b.get("conv_id"),
-                                        note="création manuelle", author="utilisateur")
-        except ArtifactError as e:
-            raise Bad(400, str(e)) from None
     m = re.match(r"^/api/artifacts/(\d+)(/[\w-]+)?$", path)
     if m:
         aid, sub = int(m.group(1)), m.group(2) or ""
@@ -229,16 +201,18 @@ def handle(app, method, path, q, body):
             return out
         if sub == "/check" and method == "POST":
             return app.artifacts.check(aid, bool(body().get("runtime", True)))
-        if sub == "/edit" and method == "POST":   # modification demandée depuis l'espace Artefacts
+        if sub == "/edit" and method == "POST":   # modification depuis le visualiseur (chat/projet)
             b = body()
             instr = str(b.get("instruction") or "").strip()
             if len(instr) < 3:
                 raise Bad(400, "Décrivez la modification.")
-            mid = app.missions.launch(instr, conv_id=a.get("conv_id"), project_id=a.get("project_id"),
-                                      requested=b.get("model") or "auto", needs=["artifact_edit"],
-                                      selection=b.get("selection"), artifact_id=aid,
-                                      planner="modification demandée depuis l'espace Artefacts")
-            return app.missions.view(mid)
+            try:
+                ref = app.brain.pick_model(b.get("model") or "auto", instr)[0][0]
+                out = app.artifacts.edit(ref, aid, instr, selection=b.get("selection"))
+            except (ArtifactError, ValueError) as e:
+                raise Bad(400, str(e)) from None
+            out["sandbox_url"] = sandbox_url(app, aid, out["shown_version"])
+            return out
         if sub == "/export" and method == "GET":
             if arg("format") == "zip":
                 data, name = app.artifacts.export_zip([aid], a["title"])
@@ -276,7 +250,7 @@ def handle(app, method, path, q, body):
         b = body()
         try:
             return br.download(str(b.get("url") or ""), _pid(b.get("project_id")))
-        except (BrowserError, CollectError) as e:
+        except (BrowserError, WebError) as e:
             raise Bad(400, str(e)) from None
     if path == "/api/browser/install" and method == "POST":
         return br.start_install()
@@ -333,11 +307,6 @@ def handle(app, method, path, q, body):
 
     # ------------------------------------------------------------------ images
     im = app.images
-    if path == "/api/images" and method == "GET":
-        saved = {"1": True, "0": False}.get(arg("saved"))
-        return {"state": im.state(), "images": ws.resources("image", _pid(arg("project_id")) if arg("project_id") else None,
-                                                             saved, limit=min(500, _int(arg("limit"), 200)),
-                                                             q=arg("q") or None)}
     if path == "/api/images/cloudflare" and method == "POST":
         # identifiant de compte (public) et jeton (chiffré, jamais renvoyé à l'interface)
         b = body()
@@ -389,42 +358,6 @@ def handle(app, method, path, q, body):
         except ImageError as e:
             raise Bad(400, str(e)) from None
 
-    # ------------------------------------------------------------------ missions et agents
-    if path == "/api/missions" and method == "GET":
-        return app.missions.list(_pid(arg("project_id")) if arg("project_id") else None, arg("status") or None,
-                                 min(200, _int(arg("limit"), 50)))
-    if path == "/api/missions" and method == "POST":
-        b = body()
-        needs = [n for n in (b.get("needs") or []) if n in ("web", "image", "artifact")] or None
-        try:
-            mid = app.missions.launch(str(b.get("goal") or ""), conv_id=b.get("conv_id"),
-                                      project_id=_pid(b.get("project_id")), requested=b.get("model") or "auto",
-                                      needs=needs)
-        except ValueError as e:
-            raise Bad(400, str(e)) from None
-        return app.missions.view(mid)
-    m = re.match(r"^/api/missions/(\d+)(/[\w-]+)?$", path)
-    if m:
-        mid, sub = int(m.group(1)), m.group(2) or ""
-        if not app.missions.get(mid):
-            raise Bad(404, "Mission introuvable")
-        try:
-            if not sub and method == "GET":
-                return app.missions.view(mid)
-            if sub == "/approve" and method == "POST":
-                return app.missions.decide(mid, str(body().get("decision") or "refuser"))
-            if sub == "/stop" and method == "POST":
-                return app.missions.stop(mid)
-            if sub == "/resume" and method == "POST":
-                return app.missions.resume(mid)
-        except KeyError as e:
-            raise Bad(409, str(e)) from None
-        except ValueError as e:
-            raise Bad(400, str(e)) from None
-    if path == "/api/agents/log" and method == "GET":
-        return ws.agent_log(_int(arg("mission_id")), min(500, _int(arg("limit"), 120)))
-    if path == "/api/tools" and method == "GET":
-        return app.missions.registry.describe()
     return None
 
 

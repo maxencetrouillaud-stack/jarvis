@@ -1,4 +1,4 @@
-"""Tests de la phase 1 : cerveau central (orchestration) et mémoire intelligente."""
+"""Tests du chat simple (0.9.0) et de la mémoire intelligente."""
 import json
 import sqlite3
 import sys
@@ -12,58 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_core import Base, blob, make_app, run_chat, text_of  # noqa: E402
 from jarvis_core import memory as mem  # noqa: E402
-from jarvis_core.orchestrator import Orchestrator, assess, objective  # noqa: E402
 from jarvis_core.server import serve  # noqa: E402
-
-COMPLEX = ("Prépare-moi un plan d'action pour mon projet de treuil :\n"
-           "- liste les pièces à dimensionner\n- calcule le couple moteur pour 200 kg à 0,5 m/s avec un tambour de 10 cm\n"
-           "- propose ensuite un planning sur trois semaines\n- puis rédige un court mail pour mon tuteur")
-
-
-def steps_script(plan_json, step_reply, final="Synthèse finale.", verify='{"ok": true, "problemes": []}', log=None):
-    log = log if log is not None else []
-
-    def script(b):
-        s = blob(b)
-        if "planificateur d'un assistant" in s:
-            log.append("plan")
-            return plan_json
-        if "Tu exécutes UNE étape" in s:
-            n = int(s.split("Étape ")[1].split(" ")[0])
-            log.append(f"step{n}")
-            return step_reply(n, s)
-        if "vérificateur rigoureux" in s:
-            log.append("verify")
-            return verify
-        if "Tu gères la mémoire" in s:
-            return "[]"
-        log.append("final")
-        return final
-    return script
-
-
-PLAN3 = json.dumps({"objectif": "Préparer le projet de treuil", "etapes": [
-    {"titre": "Pièces", "consigne": "Lister les pièces à dimensionner", "depend_de": []},
-    {"titre": "Couple", "consigne": "Calculer le couple moteur", "depend_de": [1]},
-    {"titre": "Pièces bis", "consigne": "Lister les pièces à dimensionner", "depend_de": []},   # doublon : ignoré
-    {"titre": "Planning", "consigne": "Planning sur trois semaines", "depend_de": [2, 9, 4]},  # 9 et 4 : invalides
-]}, ensure_ascii=False)
-
-
-class Analysis(unittest.TestCase):
-    def test_complexity_levels(self):
-        self.assertEqual(assess("Salut !", "quick", small_talk=True)[0], "simple")
-        self.assertEqual(assess("Quelle est la capitale du Japon ?", "quick")[0], "simple")
-        self.assertEqual(assess("Combien font 17 × 3 ?", "quick")[0], "moyenne")
-        self.assertEqual(assess("Corrige ce bug dans ma fonction Python", "code")[0], "moyenne")
-        level, reasons = assess(COMPLEX, "reasoning")
-        self.assertEqual(level, "complexe")
-        self.assertTrue(any("points listés" in r for r in reasons))
-
-    def test_objective(self):
-        self.assertEqual(objective("Bonjour, peux-tu m'aider à réviser la RDM ? J'ai un partiel."),
-                         "peux-tu m'aider à réviser la RDM ?")
-
 
 class ModelPicker(Base):
     def test_fallback_prefers_visible_providers(self):
@@ -90,116 +39,41 @@ class ModelPicker(Base):
         self.assertEqual(cands, ["gemini:gemini-helium"])  # un seul Gemini : Helium
 
 
-class Orchestration(Base):
-    def test_decomposed_task_runs_steps_in_order_and_verifies(self):
-        log = []
-
-        def step_reply(n, s):
-            if n == 2:  # l'étape 2 dépend de la 1 : elle reçoit son résultat
-                assert "Résultat pièces : arbre, tambour" in s, s
-            return {1: "Résultat pièces : arbre, tambour", 2: "Résultat couple : C = 49 N·m", 3: "Résultat planning : S1 S2 S3"}[n]
-
-        f = self.fake("anthropic", steps_script(PLAN3, step_reply, log=log))
-        app = make_app(self.tmp, {"anthropic": f}, default_model="anthropic:modele-a")
-        c = app.store.create_conversation()
-        ev = run_chat(app, c["id"], COMPLEX)
-        an = [e for e in ev if e["type"] == "analysis"][0]
-        self.assertEqual(an["complexity"], "complexe")
-        self.assertEqual(an["strategy"], "décomposée")
-        self.assertTrue(an["verify"])
-        plan = [e for e in ev if e["type"] == "steps_plan"][0]
-        self.assertEqual([s["title"] for s in plan["steps"]], ["Pièces", "Couple", "Planning"])
-        self.assertEqual(plan["steps"][2]["depends"], [2])
-        self.assertEqual(log, ["plan", "step1", "step2", "step3", "final", "verify"])
-        final_body = [r[3] for r in f.requests if r[0] == "POST" and "Résultat planning" in blob(r[3])
-                      and "Tu exécutes UNE étape" not in blob(r[3])][0]
-        self.assertIn("Résultat couple : C = 49 N·m", final_body["system"])
-        self.assertEqual(text_of(ev), "Synthèse finale.")
-        msg = app.store.get_conversation(c["id"])["messages"][-1]
-        self.assertEqual([s["state"] for s in msg["meta"]["steps"]], ["terminée"] * 3)
-        self.assertEqual(msg["meta"]["analysis"]["strategy"], "décomposée")
-        run = app.store.runs()[0]
-        self.assertEqual(run["strategy"], "décomposée")
-        self.assertEqual(run["steps"], 3)
-        self.assertEqual(run["calls"], 6)  # plan + 3 étapes + synthèse + vérification
-        self.assertEqual(run["verified"], 1)
-        self.assertTrue(run["ok"])
-        self.assertEqual(run["message_id"], msg["id"])
-        st = app.store.run_stats()
-        self.assertEqual(st["by_strategy"]["décomposée"]["n"], 1)
-        app.store.close()
-
-    def test_repeated_step_is_discarded(self):
-        f = self.fake("openai", steps_script(PLAN3, lambda n, s: "Toujours exactement le même texte produit par le modèle."))
-        app = make_app(self.tmp, {"openai": f}, default_model="openai:modele-a")
-        c = app.store.create_conversation()
-        ev = run_chat(app, c["id"], COMPLEX)
-        states = [e["state"] for e in ev if e["type"] == "step" and e["state"] != "en cours"]
-        self.assertEqual(states, ["terminée", "redondante", "redondante"])
-        app.store.close()
-
-    def test_call_budget_stops_runaway_execution(self):
-        f = self.fake("openai", steps_script(PLAN3, lambda n, s: f"Résultat distinct numéro {n} " + "x" * n))
-        app = make_app(self.tmp, {"openai": f}, default_model="openai:modele-a", orchestrator_max_calls=4)
-        c = app.store.create_conversation()
-        ev = run_chat(app, c["id"], COMPLEX)
-        states = [e["state"] for e in ev if e["type"] == "step" and e["state"] != "en cours"]
-        self.assertEqual(states, ["terminée", "non exécutée", "non exécutée"])
-        self.assertEqual(ev[-1]["type"], "done")  # la réponse finale est quand même produite
-        app.store.close()
-
-    def test_two_failed_steps_abort_and_fall_back(self):
-        f = self.fake("ollama", steps_script(PLAN3, lambda n, s: ""))
-        app = make_app(self.tmp, {"ollama": f}, default_model="ollama:modele-a")
-        c = app.store.create_conversation()
-        ev = run_chat(app, c["id"], COMPLEX)
-        strat = [e for e in ev if e["type"] == "strategy"][0]
-        self.assertEqual(strat["strategy"], "contextuelle")
-        self.assertIn("deux étapes ont échoué", strat["note"])
-        self.assertEqual(text_of(ev), "Synthèse finale.")
-        app.store.close()
-
-    def test_unusable_plan_falls_back(self):
-        f = self.fake("gemini", steps_script("Je ne sais pas faire de plan.", lambda n, s: "x"))
-        app = make_app(self.tmp, {"gemini": f}, default_model="gemini:modele-a", orchestrator_verify="jamais")
-        c = app.store.create_conversation()
-        ev = run_chat(app, c["id"], COMPLEX)
-        self.assertEqual([e for e in ev if e["type"] == "strategy"][0]["strategy"], "contextuelle")
-        self.assertFalse([e for e in ev if e["type"] == "step"])
-        app.store.close()
-
-    def test_decomposition_can_be_disabled(self):
-        log = []
-        f = self.fake("anthropic", steps_script(PLAN3, lambda n, s: "x", log=log))
-        app = make_app(self.tmp, {"anthropic": f}, default_model="anthropic:modele-a", orchestrator_decompose="jamais")
-        c = app.store.create_conversation()
-        ev = run_chat(app, c["id"], COMPLEX)
-        self.assertEqual([e for e in ev if e["type"] == "analysis"][0]["strategy"], "contextuelle")
-        self.assertEqual(log, ["final"])
-        app.store.close()
-
+class SimpleChat(Base):
     def test_simple_request_costs_a_single_call(self):
         f = self.fake("anthropic", lambda b: "Tokyo.")
         app = make_app(self.tmp, {"anthropic": f}, default_model="anthropic:modele-a")
         c = app.store.create_conversation()
         ev = run_chat(app, c["id"], "Quelle est la capitale du Japon ?")
         an = [e for e in ev if e["type"] == "analysis"][0]
-        self.assertEqual((an["complexity"], an["strategy"], an["verify"]), ("simple", "contextuelle", False))
+        self.assertEqual((an["route"], an["deep"], an["repeated"]), ("quick", False, None))
+        self.assertEqual([e for e in ev if e["type"] == "meta"][0]["strategy"], "directe")
         self.assertEqual(len([r for r in f.requests if r[0] == "POST"]), 1)
-        self.assertEqual(app.store.runs()[0]["calls"], 1)
+        run = app.store.runs()[0]
+        self.assertEqual((run["strategy"], run["calls"], run["steps"]), ("directe", 1, 0))
+        self.assertTrue(run["ok"])
         app.store.close()
 
-    def test_controls_flag_invented_sources_and_fake_actions(self):
-        f = self.fake("anthropic", lambda b: "C'est fait, j'ai envoyé le mail à ton tuteur [S4].")
+    def test_complex_request_is_not_decomposed(self):
+        # 0.9.0 : plus d'orchestrateur — une demande complexe reste une réponse simple, un seul appel.
+        f = self.fake("anthropic", lambda b: "Voici le plan complet, en une réponse.")
+        app = make_app(self.tmp, {"anthropic": f}, default_model="anthropic:modele-a")
+        c = app.store.create_conversation()
+        ev = run_chat(app, c["id"], "Prépare un plan d'action complet : liste les pièces, calcule le couple, "
+                                    "propose un planning puis rédige un mail")
+        self.assertFalse([e for e in ev if e["type"] in ("steps_plan", "step", "mission")])
+        self.assertEqual(text_of(ev), "Voici le plan complet, en une réponse.")
+        self.assertEqual(len([r for r in f.requests if r[0] == "POST"]), 1)
+        app.store.close()
+
+    def test_controls_flag_fake_actions(self):
+        f = self.fake("anthropic", lambda b: "C'est fait, j'ai envoyé le mail à ton tuteur.")
         app = make_app(self.tmp, {"anthropic": f}, default_model="anthropic:modele-a")
         c = app.store.create_conversation()
         ev = run_chat(app, c["id"], "Envoie le mail à mon tuteur")
         items = [e for e in ev if e["type"] == "controls"][0]["items"]
-        self.assertEqual(items[0]["level"], "erreur")
-        self.assertIn("[S4]", items[0]["text"])
-        self.assertIn("j'ai envoyé", items[1]["text"])
-        self.assertFalse(app.store.runs()[0]["ok"])
-        self.assertEqual(Orchestrator.controls("Voir [S1].", [{"n": 1}]), [])
+        self.assertEqual(items[0]["level"], "attention")
+        self.assertIn("j'ai envoyé", items[0]["text"])
         app.store.close()
 
     def test_repeated_question_and_app_tool(self):
@@ -460,9 +334,12 @@ class BrainHttp(Base):
         code, res = self.call("POST", f"/api/memories/proposals/{pid}", {"action": "accepter"})
         self.assertEqual(res["memory"]["content"], "L'utilisateur code en Rust")
         self.assertEqual(self.call("GET", "/api/memories/projects")[1][0]["project"], "Milo")
-        st = self.call("POST", "/api/settings", {"memory_update_mode": "n'importe", "orchestrator_max_calls": 999})[1]
+        st = self.call("POST", "/api/settings", {"memory_update_mode": "n'importe", "kb_enabled": True})[1]
         self.assertEqual(st["settings"]["memory_update_mode"], "valider")
-        self.assertEqual(st["settings"]["orchestrator_max_calls"], 40)
+        self.assertNotIn("kb_enabled", st["settings"])   # réglages des fonctions supprimées : ignorés
+        for gone in ("/api/sphere", "/api/kb/documents", "/api/hub", "/api/research", 
+                     "/api/missions", "/api/tools", "/api/agents/log", "/api/knowledge/import"):
+            self.assertEqual(self.call("GET", gone)[0], 404, gone)
 
 
 if __name__ == "__main__":

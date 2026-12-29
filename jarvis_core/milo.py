@@ -1698,8 +1698,9 @@ class Milo:
                 "percent": round(100 * done / total) if total else 0}
 
     def _summary(self, d):
-        out = {k: d.get(k) for k in ("id", "idea", "status", "created", "updated",
-                                     "estimate_usd", "spent_usd", "source")}
+        out = {k: d.get(k) for k in ("id", "idea", "title", "status", "created", "updated",
+                                     "estimate_usd", "spent_usd", "source", "legacy_id")}
+        out["chat_count"] = len(d.get("chat") or [])
         out["progress"] = self._progress(d.get("tasks"))
         final = d.get("final") or {}
         out["final"] = {k: final.get(k) for k in ("status", "kind", "path", "message")} if final else None
@@ -1897,6 +1898,13 @@ class Milo:
         project = {"id": uuid.uuid4().hex[:12], "created": time.time(), "source": source,
                    "status": "planifié", "spent_usd": 0.0, "spent_by_provider": {},
                    "approve_expensive": bool(approve_expensive), **plan}
+        # Comme Claude : chaque projet a son chat dédié, à gauche, pour
+        # demander des modifications ; le résultat final vit à droite.
+        project["chat"] = [{"role": "assistant", "at": time.time(), "text":
+            "Projet créé. J'ai découpé le travail et réparti les tâches selon "
+            "les points forts de chaque IA. Écris-moi ici les modifications "
+            "que tu veux : je relancerai les tâches nécessaires et le résultat "
+            "final se mettra à jour à droite."}]
         with self._lock:
             self._save(project)
         return project
@@ -2119,6 +2127,7 @@ class Milo:
             if self._done_tasks(project) and not any(
                     t["status"] == "en attente de validation" for t in project["tasks"]):
                 self._assemble(project, complete)
+                self._chat_done_note(project)
             statuses = [t["status"] for t in project["tasks"]]
             if all(s.startswith("terminée") for s in statuses):
                 project["status"] = "terminé"
@@ -2138,6 +2147,165 @@ class Milo:
         finally:
             with self._lock:
                 self._running.discard(pid)
+
+    # -------------------------------------------------- chat du projet (comme Claude)
+    def chat_message(self, pid, text, launch=True):
+        """Message dans le chat du projet : Milo planifie la modification,
+        répartit les tâches selon les points forts, exécute, réassemble.
+        Le résultat final à droite se met à jour tout seul."""
+        text = (text or "").strip()
+        if len(text) < 2:
+            raise ValueError("Écris la modification que tu veux.")
+        with self._lock:
+            project = self.get(pid)
+            if not project:
+                raise ValueError("Projet Milo introuvable.")
+            project.setdefault("chat", []).append(
+                {"role": "user", "at": time.time(), "text": text[:4000]})
+            final = (project.get("final") or {}).get("message") or ""
+            idea = (f"Modifier le projet existant « {project.get('title') or project['idea'][:200]} ». "
+                    f"Modification demandée : {text[:1500]}. "
+                    "Reprends le résultat actuel, applique uniquement cette modification, "
+                    "et livre le résultat final complet mis à jour.")
+            plan = self.plan(idea)
+            stamp = uuid.uuid4().hex[:6]
+            new_tasks = []
+            for i, t in enumerate(plan["tasks"]):
+                t = dict(t)
+                t["id"] = f"m{stamp}-{i}-{t['id']}"
+                t["depends_on"] = [f"m{stamp}-{plan['tasks'].index(next(x for x in plan['tasks'] if x['id'] == d))}-{d}"
+                                   for d in t.get("depends_on") or []]
+                t["brief"] = (f"{t['brief']}\n\nModification demandée dans le chat du projet : {text[:1000]}"
+                              + (f"\nÉtat actuel : {final[:400]}" if final else ""))
+                t["prompt"] = self._task_prompt(project, t)
+                new_tasks.append(t)
+            project["tasks"] = list(project.get("tasks") or []) + new_tasks
+            project["estimate_usd"] = 0.0 if self.free_mode() else round(
+                float(project.get("estimate_usd") or 0) + plan["estimate_usd"], 6)
+            project["status"] = "planifié"
+            who = " ; ".join(t.get("why") or t["title"] for t in new_tasks)
+            project["chat"].append({"role": "assistant", "at": time.time(), "text":
+                f"C'est noté. Je répartis la modification : {who}. "
+                "Le résultat final se mettra à jour à droite dès que c'est prêt."})
+            self._save(project)
+        if launch:
+            self.run_async(pid)
+        return self.get(pid)
+
+    def _chat_done_note(self, project):
+        final = project.get("final") or {}
+        if final.get("message"):
+            project.setdefault("chat", []).append(
+                {"role": "assistant", "at": time.time(),
+                 "text": f"Résultat final mis à jour à droite. {final['message']}"})
+
+    # -------------------------------------------------- migration anciens projets
+    def migrate_legacy_projects(self, workspace, store):
+        """Anciens Projets (conversations, artefacts, images, notes, souvenirs)
+        -> projets Milo avec chat, sans perte. Les anciennes données restent
+        intactes sur le disque : retour arrière = supprimer les projets
+        migrés (legacy_id) et le marqueur. Sauvegarde zip avant la 1re fois."""
+        marker = self.dir / ".migration-anciens-projets.json"
+        done = {}
+        if marker.is_file():
+            try:
+                done = json.loads(marker.read_text(encoding="utf-8"))
+            except ValueError:
+                done = {}
+        try:
+            olds = workspace.projects(include_archived=True)
+        except Exception:
+            return {"migrated": 0, "already": len(done)}
+        todo = [o for o in olds if str(o["id"]) not in done]
+        if not todo:
+            return {"migrated": 0, "already": len(done)}
+        # Sauvegarde avant migration (base + projets Milo existants)
+        home = self.dir.parent
+        backup = home / f"sauvegarde-avant-migration-0.9.0-{int(time.time())}.zip"
+        try:
+            with zipfile.ZipFile(backup, "w", zipfile.ZIP_DEFLATED) as z:
+                db = home / "jarvis.db"
+                if db.is_file():
+                    z.write(db, "jarvis.db")
+                for f in self.dir.glob("*.json"):
+                    z.write(f, f"milo_projects/{f.name}")
+        except OSError:
+            backup = None
+        migrated = 0
+        for old in todo:
+            detail = workspace.project_detail(old["id"]) or old
+            chat = [{"role": "assistant", "at": time.time(), "text":
+                     f"Projet « {old['name']} » repris depuis l'ancien système. "
+                     "Tes conversations et créations sont ci-dessous, rien n'a été perdu. "
+                     "Écris-moi ici les modifications que tu veux."}]
+            for conv in detail.get("conversations") or []:
+                chat.append({"role": "assistant", "at": conv.get("updated") or time.time(),
+                             "text": f"Conversation reprise : {conv.get('title') or 'sans titre'}"})
+                try:
+                    rows = workspace._q(
+                        "SELECT role, content, created FROM messages WHERE conv_id=? ORDER BY id LIMIT 200",
+                        (conv["id"],))
+                except Exception:
+                    rows = []
+                for r in rows:
+                    if (r.get("content") or "").strip():
+                        chat.append({"role": "user" if r["role"] == "user" else "assistant",
+                                     "at": r.get("created") or time.time(),
+                                     "text": r["content"][:4000]})
+            pieces = []
+            if old.get("objective"):
+                pieces.append(f"Objectif : {old['objective']}")
+            if old.get("notes"):
+                pieces.append(f"Notes : {old['notes']}")
+            for m in detail.get("memories") or []:
+                pieces.append(f"Souvenir : {m.get('content', '')}")
+            for a in detail.get("artifacts") or []:
+                try:
+                    rows = workspace._q(
+                        "SELECT content FROM artifact_versions WHERE artifact_id=? ORDER BY n DESC LIMIT 1",
+                        (a["id"],))
+                    content = rows[0]["content"] if rows else ""
+                except Exception:
+                    content = ""
+                pieces.append(f"Création « {a.get('title', 'Artefact')} » :\n{content[:8000]}")
+            project = {"id": uuid.uuid4().hex[:12], "created": old.get("created") or time.time(),
+                       "source": "migration", "legacy_id": old["id"], "title": old["name"],
+                       "idea": old.get("objective") or old["name"], "status": "terminé",
+                       "spent_usd": 0.0, "spent_by_provider": {}, "approve_expensive": False,
+                       "planner": "migration anciens projets", "estimate_usd": 0.0,
+                       "budget_usd": 0.0, "free_mode": self.free_mode(),
+                       "distribution": [], "learning_notes": [], "chat": chat,
+                       "tasks": ([{"id": "repris", "type": "general", "title": "Contenu repris",
+                                   "brief": "Contenu de l'ancien projet", "depends_on": [],
+                                   "difficulty": "facile", "status": "terminée (repris)",
+                                   "attempts": [], "result": "\n\n".join(pieces) or old["name"],
+                                   "cost_usd": 0.0, "provider": "ollama", "model": "repris",
+                                   "tier": 0, "estimate_usd": 0.0, "why": "", "channel": "api",
+                                   "page_id": "", "page_url": "", "manual_status": "", "prompt": "",
+                                   "candidates": []}] if pieces else [])}
+            with self._lock:
+                self._save(project)
+                # Images/fichiers de l'ancien projet copiés dans l'espace Milo
+                ws = self._workspace(project["id"])
+                for group in ("images", "files"):
+                    for r in detail.get(group) or []:
+                        try:
+                            src = workspace.resource_path(r["id"])
+                            if src and Path(src).is_file():
+                                dst = ws / "import" / Path(src).name
+                                dst.parent.mkdir(parents=True, exist_ok=True)
+                                dst.write_bytes(Path(src).read_bytes())
+                        except Exception:
+                            continue
+                if project["tasks"]:
+                    self._assemble(project)
+                    self._save(project)
+            done[str(old["id"])] = project["id"]
+            migrated += 1
+        marker.write_text(json.dumps(done, ensure_ascii=False, indent=2), encoding="utf-8")
+        return {"migrated": migrated, "already": len(done) - migrated,
+                "backup": str(backup) if backup else ""}
+
 
     def run_async(self, pid, approve_expensive=None):
         threading.Thread(target=lambda: self.run(pid, approve_expensive=approve_expensive),

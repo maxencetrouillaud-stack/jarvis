@@ -7,8 +7,9 @@
   sinon Chromium) piloté par Milo, sans fenêtre ; ses images sont affichées en direct dans Milo et vos clics,
   défilements et frappes lui sont transmis.
 
-L'agent web de Milo utilise les mêmes onglets (marqués « agent »), visibles en temps réel. Il respecte robots.txt,
-ne remplit aucun formulaire, ne se connecte nulle part et ne télécharge rien sans votre accord.
+Recherche : en mode Chromium, le moteur choisi dans les réglages ; en mode lecture,
+Wikipédia uniquement (sans clé ni token). Les pages IA (Claude, ChatGPT, Gemini, Qwen)
+s'ouvrent comme des onglets Chromium ordinaires : connexion manuelle, aucun mot de passe stocké.
 """
 import html
 import ipaddress
@@ -26,7 +27,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from . import extract
-from .collect import CollectError, fetch
+from .webfetch import WebError, Wikipedia, fetch
 
 UA_TOKEN = "Milo"
 SEARCH_PAGES = {
@@ -256,34 +257,6 @@ def read_html(raw, base, img_url=lambda u: u):
     except Exception:
         pass
     return r.result()
-
-
-# ----------------------------------------------------------------------------- robots.txt
-class Robots:
-    def __init__(self, allow_private=False, ttl=3600):
-        self.allow_private, self.ttl = allow_private, ttl
-        self._cache = {}
-        self._lock = threading.Lock()
-
-    def allowed(self, url):
-        u = urllib.parse.urlparse(url)
-        key = f"{u.scheme}://{u.netloc}"
-        with self._lock:
-            hit = self._cache.get(key)
-        if not hit or time.time() - hit[0] > self.ttl:
-            rp = urllib.robotparser.RobotFileParser()
-            try:
-                data, _, _ = fetch(key + "/robots.txt", self.allow_private, 8)
-                rp.parse(extract.decode(data).splitlines())
-            except CollectError as e:
-                if "répondu 401" in str(e) or "répondu 403" in str(e):
-                    rp.disallow_all = True       # robots.txt protégé : on s'abstient
-                else:
-                    rp.allow_all = True          # pas de robots.txt : rien n'est interdit
-            hit = (time.time(), rp)
-            with self._lock:
-                self._cache[key] = hit
-        return hit[1].can_fetch(UA_TOKEN, url)
 
 
 # ----------------------------------------------------------------------------- moteur Chromium
@@ -531,8 +504,8 @@ class Chromium:
 
 # ----------------------------------------------------------------------------- service
 class Tab:
-    def __init__(self, tid, engine, owner, mission_id=None):
-        self.id, self.engine, self.owner, self.mission_id = tid, engine, owner, mission_id
+    def __init__(self, tid, engine):
+        self.id, self.engine = tid, engine
         self.url, self.title, self.kind = HOME, "Accueil", "accueil"
         self.history, self.pos = [], -1
         self.doc = None
@@ -541,7 +514,7 @@ class Tab:
         self.created = self.updated = time.time()
 
     def view(self, full=False):
-        v = {"id": self.id, "engine": self.engine, "owner": self.owner, "mission_id": self.mission_id, "url": self.url,
+        v = {"id": self.id, "engine": self.engine, "url": self.url,
              "title": self.title, "kind": self.kind, "loading": self.loading, "error": self.error, "seq": self.seq,
              "can_back": self.pos > 0, "can_forward": 0 <= self.pos < len(self.history) - 1, "updated": self.updated}
         if full and self.doc:
@@ -551,16 +524,13 @@ class Tab:
 
 
 class Browser:
-    def __init__(self, ws, settings, keys, research=None, allow_private=False, wikipedia=None, brave_endpoint=None,
-                 install_cmds=None):
-        self.ws, self.settings, self.keys, self.research = ws, settings, keys, research
+    def __init__(self, ws, settings, allow_private=False, wikipedia=None, install_cmds=None):
+        self.ws, self.settings = ws, settings
         self.allow_private = allow_private
-        self.wiki = wikipedia
-        self.brave_endpoint = brave_endpoint or "https://api.search.brave.com/res/v1/web/search"
+        self.wiki = wikipedia or Wikipedia(allow_private=allow_private)
         self.tabs = OrderedDict()
         self._lock = threading.RLock()
         self._n = 0
-        self.robots = Robots(allow_private)
         self.downloads_dir = ws.home / "telechargements"
         self.chromium = Chromium(ws.home, settings, self._chromium_event, self._chromium_download)
         self.install = {"state": "idle", "log": [], "started": None}
@@ -570,8 +540,8 @@ class Browser:
     def _publish(self, tab, action, **extra):
         tab.seq += 1
         tab.updated = time.time()
-        self.ws.bus.publish("browser", tab_id=tab.id, action=action, owner=tab.owner, url=tab.url, title=tab.title,
-                            mission_id=tab.mission_id, engine=tab.engine, **extra)
+        self.ws.bus.publish("browser", tab_id=tab.id, action=action, url=tab.url, title=tab.title,
+                            engine=tab.engine, **extra)
 
     def proxy_url(self, url):
         return f"/media/p?u={urllib.parse.quote(url, safe='')}&s={self.ws.sign('p' + url)}"
@@ -603,20 +573,15 @@ class Browser:
     def state(self):
         return {"tabs": self.list(), "engines": self.engines(), "favorites": self.ws.favorites(),
                 "search_engine": self.settings.get("browser_search_engine", "duckduckgo"),
-                "web_search": bool(self.keys.has("brave")), "install": self.install_view()}
+                "install": self.install_view()}
 
     # ------------------------------------------------------------------ onglets
-    def open(self, target="", engine=None, owner="utilisateur", mission_id=None):
-        eng = self._engine(engine) if owner == "utilisateur" else (
-            "chromium" if engine == "chromium" and self.chromium.available()[0] else "lecture")
+    def open(self, target="", engine=None):
+        eng = self._engine(engine)
         with self._lock:
             self._n += 1
-            tab = Tab(f"t{self._n}", eng, owner, mission_id)
+            tab = Tab(f"t{self._n}", eng)
             self.tabs[tab.id] = tab
-            if owner == "agent":   # au plus 6 onglets d'agent ouverts : les plus anciens se ferment
-                agents = [t for t in self.tabs.values() if t.owner == "agent"]
-                for old in agents[:-6]:
-                    self._close_nolock(old.id)
         fallback = ""
         if eng == "chromium":
             try:
@@ -656,7 +621,7 @@ class Browser:
         with self._lock:
             t = self._close_nolock(tid)
         if t:
-            self.ws.bus.publish("browser", tab_id=tid, action="fermé", owner=t.owner)
+            self.ws.bus.publish("browser", tab_id=tid, action="fermé")
         return self.list()
 
     def _show_home(self, tab):
@@ -692,8 +657,8 @@ class Browser:
                 self._load_reader(tab, value)
             if push:
                 self._push(tab, tab.url)
-            self.ws.add_history(tab.url, tab.title, agent=tab.owner == "agent")
-        except (BrowserError, CollectError) as e:
+            self.ws.add_history(tab.url, tab.title)
+        except (BrowserError, WebError) as e:
             tab.error = str(e)
             if push:
                 self._push(tab, value)
@@ -794,76 +759,36 @@ class Browser:
                                 "blocked": blocked_name(name)}}
 
     # ------------------------------------------------------------------ recherche
-    def search(self, query, n=8, science=False):
-        """Résultats de recherche réels : Brave Search (si une clé est réglée), Wikipédia et, pour les sujets
-        scientifiques, HAL / OpenAlex / arXiv. Renvoie (résultats, notes)."""
-        out, notes = [], []
-        if self.keys.has("brave"):
-            try:
-                j = self._brave(query, n)
-                for r in ((j.get("web") or {}).get("results") or [])[:n]:
-                    if str(r.get("url", "")).startswith("http"):
-                        out.append({"title": re.sub(r"<[^>]+>", "", r.get("title") or r["url"])[:200], "url": r["url"],
-                                    "snippet": re.sub(r"<[^>]+>", "", r.get("description") or "")[:400],
-                                    "provider": "Brave Search"})
-            except (CollectError, ValueError) as e:
-                notes.append(f"Brave Search : {e}")
-        else:
-            notes.append("Recherche web générale indisponible : ajoutez une clé Brave Search (offre gratuite) dans "
-                         "Connaissances › Chercheur. Résultats limités à Wikipédia et aux sources scientifiques.")
-        if self.wiki:
-            lang = self.settings.get("kb_wikipedia_lang", "fr") or "fr"
-            try:
-                for r in self.wiki.search(query, lang, 4 if out else 6):
-                    out.append({"title": r["title"] + " — Wikipédia", "url": r["url"], "snippet": r["snippet"],
-                                "provider": "Wikipédia"})
-            except CollectError as e:
-                notes.append(f"Wikipédia : {e}")
-        if science and self.research:
-            for key in ("openalex", "hal", "arxiv"):
-                src = self.research.sources.get(key)
-                if not src or not src.ready()[0]:
-                    continue
-                try:
-                    for r in src.search(query, 3):
-                        out.append({"title": r["title"][:200], "url": r["url"], "snippet": r["text"][:400],
-                                    "provider": src.label, "text": r["text"]})
-                except Exception as e:
-                    notes.append(f"{src.label} : {str(e)[:120]}")
-        seen, uniq = set(), []
-        for r in out:
-            if r["url"] not in seen:
-                seen.add(r["url"])
-                uniq.append(r)
-        return uniq, notes
-
-    def _brave(self, query, n):
-        import json as _json
-        url = self.brave_endpoint + "?" + urllib.parse.urlencode({"q": query, "count": n, "search_lang": "fr"})
-        data, _, _ = fetch(url, self.allow_private, 20, {"X-Subscription-Token": self.keys.get("brave"),
-                                                         "Accept": "application/json"})
-        return _json.loads(data.decode("utf-8"))
+    def search(self, query, n=8):
+        """Recherche du mode lecture : Wikipédia uniquement, sans clé ni token.
+        La recherche web générale passe par le moteur choisi, en mode Chromium.
+        Renvoie (résultats, notes)."""
+        try:
+            results = [{"title": r["title"] + " — Wikipédia", "url": r["url"], "snippet": r["snippet"],
+                        "provider": "Wikipédia"} for r in self.wiki.search(query, "fr", n)]
+            return results, []
+        except WebError as e:
+            return [], [f"Wikipédia : {e}"]
 
     def search_in_tab(self, tab, query, push=True):
-        if tab.engine == "chromium" and tab.owner == "utilisateur":
+        if tab.engine == "chromium":
             eng = self.settings.get("browser_search_engine", "duckduckgo")
             tmpl = SEARCH_PAGES.get(eng, SEARCH_PAGES["duckduckgo"])[1]
             return self.navigate(tab.id, tmpl.format(q=urllib.parse.quote_plus(query)), push)
         tab.loading, tab.error, tab.kind = True, "", "recherche"
         tab.url, tab.title = f"jarvis:recherche?q={urllib.parse.quote(query)}", f"Recherche : {query}"
         self._publish(tab, "chargement")
-        results, notes = self.search(query, 8, science=bool(re.search(
-            r"pdf|scientifique|article|publication|thèse|these|étude|etude|recherche", query, re.I)))
-        tab.doc = {"query": query, "results": [{k: v for k, v in r.items() if k != "text"} for r in results],
+        results, notes = self.search(query, 8)
+        tab.doc = {"query": query, "results": results,
                    "note": " ".join(notes), "html": "", "text": "\n".join(f"{r['title']} — {r['url']}\n{r['snippet']}"
                                                                          for r in results), "links": [r["url"] for r in results],
-                   "tables": [], "images": 0, "_full": results}
+                   "tables": [], "images": 0}
         if not results:
             tab.error = "Aucun résultat." + (" " + notes[0] if notes else "")
         tab.loading = False
         if push:
             self._push(tab, tab.url)
-        self.ws.add_history(tab.url, tab.title, agent=tab.owner == "agent")
+        self.ws.add_history(tab.url, tab.title)
         self._publish(tab, "erreur" if tab.error else "chargé")
         return tab.view(full=True)
 
@@ -878,43 +803,16 @@ class Browser:
         return {"url": tab.url, "title": tab.title, "text": d.get("text", ""), "links": d.get("links", []),
                 "tables": d.get("tables", [])}
 
-    # ------------------------------------------------------------------ agent web
-    def agent_search(self, query, mission_id=None, n=8, science=False):
-        tab = self.open("", owner="agent", mission_id=mission_id)
-        t = self.get(tab["id"])
-        self.search_in_tab(t, query)
-        full = (t.doc or {}).get("_full", [])
-        if science is True and not any(r.get("provider") in ("OpenAlex", "HAL", "arXiv") for r in full):
-            pass
-        return t.id, full[:n], (t.doc or {}).get("note", "")
-
-    def agent_read(self, url, mission_id=None, tab_id=None, max_chars=60000):
-        """Ouvre une page dans un onglet d'agent visible et renvoie son texte. Respecte robots.txt."""
-        if not self.robots.allowed(url):
-            raise BrowserError(f"robots.txt du site interdit la lecture automatique de cette page : {url}")
-        if tab_id and tab_id in self.tabs:
-            view = self.navigate(tab_id, url)
-        else:
-            view = self.open(url, owner="agent", mission_id=mission_id)
-        if view.get("error"):
-            raise BrowserError(view["error"])
-        c = self.page_content(view["id"])
-        c["tab_id"] = view["id"]
-        c["text"] = c["text"][:max_chars]
-        return c
-
     # ------------------------------------------------------------------ téléchargements
-    def download(self, url, project_id=None, mission_id=None, by_agent=False, approved=False):
-        """Téléchargement voulu par l'utilisateur (ou autorisé par lui pour un agent)."""
-        if by_agent and not approved:
-            raise BrowserError("Un agent ne télécharge rien sans votre accord.")
+    def download(self, url, project_id=None):
+        """Téléchargement voulu par l'utilisateur."""
         name = safe_filename(Path(urllib.parse.urlparse(url).path).name or "fichier")
         if blocked_name(name):
             raise BrowserError(f"Téléchargement refusé : les fichiers {Path(name).suffix} peuvent exécuter du code.")
         data, ctype, final = fetch(url, self.allow_private, 120)
-        return self._save_download(name, data, ctype, final, project_id, mission_id)
+        return self._save_download(name, data, ctype, final, project_id)
 
-    def _save_download(self, name, data, ctype, url, project_id=None, mission_id=None):
+    def _save_download(self, name, data, ctype, url, project_id=None):
         if len(data) > MAX_DOWNLOAD:
             raise BrowserError("Fichier trop volumineux (200 Mo au maximum)")
         if data[:2] == b"MZ":
@@ -927,9 +825,9 @@ class Browser:
             k += 1
         dest.write_bytes(data)
         r = self.ws.add_file("telechargement", data, ctype or "application/octet-stream", dest.name, project_id,
-                             mission_id=mission_id, meta={"url": url, "saved_to": str(dest)}, saved=True,
+                             meta={"url": url, "saved_to": str(dest)}, saved=True,
                              name_hint=dest.name, dedupe=False)
-        self.ws.log("jarvis", f"Téléchargement : {dest.name}", url, True, "navigateur", mission_id)
+        self.ws.log("jarvis", f"Téléchargement : {dest.name}", url, True, "navigateur")
         return r
 
     # ------------------------------------------------------------------ Chromium : rappels
@@ -942,14 +840,14 @@ class Browser:
                     if page.url and page.url != tab.url and not page.url.startswith("about:"):
                         tab.url, tab.kind = page.url, "page"
                         self._push(tab, tab.url)
-                        self.ws.add_history(tab.url, tab.title, agent=tab.owner == "agent")
+                        self.ws.add_history(tab.url, tab.title)
                 except Exception:
                     pass
                 self._publish(tab, "navigation")
         elif kind == "popup":
             with self._lock:
                 self._n += 1
-                tab = Tab(f"t{self._n}", "chromium", "utilisateur")
+                tab = Tab(f"t{self._n}", "chromium")
                 self.tabs[tab.id] = tab
             self.chromium.adopt(tab.id, payload)
             tab.kind = "page"

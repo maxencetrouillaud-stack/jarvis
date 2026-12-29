@@ -16,53 +16,37 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, kb_api, launcher, memory as mem, milo_api, studio_api
+from . import __version__, launcher, memory as mem, milo_api, studio_api
 from .milo import Milo, serve_remote
 from .artifacts import Artifacts, CSP as ARTIFACT_CSP
 from .browser import Browser
-from .collect import CollectError, fetch as fetch_url
+from .webfetch import WebError, fetch as fetch_url
 from .images import ImageService, sniff
-from .missions import Missions
 from .workspace import EventBus, Workspace
 from .backup import Backups
 from .brain import Brain
-from .collect import KnowledgeService
 from .config import DEFAULT_PERSONALITY, Settings, data_dir
-from .hub import MODULES, Hub
-from .orchestrator import STRATEGIES
-from .knowledge import Duplicate, Knowledge
 from .keystore import SCHEME, SecretStore
 from .providers import REGISTRY, ProviderError
-from .research import Researcher
 from .updater import UpdateError, Updater
-from .sphere import Sphere
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 MAX_BODY = 45 * 1024 * 1024
 
 
 class App:
-    def __init__(self, home: Path = None, kb_options=None):
+    def __init__(self, home: Path = None, options=None):
+        """options (tests) : allow_private, wikipedia, install_cmds, app_dir, update_raw.
+        Un éventuel knowledge.db d'une ancienne version n'est ni ouvert ni touché (0.9.0)."""
         self.home = home or data_dir()
         self.settings = Settings(self.home / "settings.json")
         self.keys = SecretStore(self.home / "keys.json")
         self.store = mem.Store(self.home / "jarvis.db")
-        self.kb = Knowledge(self.home / "knowledge.db")
-        self.brain = Brain(self.settings, self.keys, self.store, self.kb)
-        self.kbs = KnowledgeService(self.kb, self.brain, self.settings, self.home, **{
-            k: v for k, v in (kb_options or {}).items() if k in ("wikipedia", "allow_private")})
-        self.backups = Backups(self.home, self.store, self.settings, self.keys, self.kb)
-        self.hub = Hub(self.store, self.kb, self.brain, self.settings, self.home)
-        ko = kb_options or {}
-        self.research = Researcher(self.kb, self.brain, self.settings, self.keys, self.hub, self.kbs,
-                                   wikipedia=ko.get("wikipedia"), allow_private=ko.get("allow_private", False),
-                                   endpoints=ko.get("endpoints"), pace_seconds=ko.get("pace_seconds", 3.1))
-        self.hub.research = self.research
-        self.brain.hub = self.hub
-        self.kbs.hub = self.hub
-        self.sphere = Sphere(self.store, self.kb, self.research)
-        self.updater = Updater(self.settings, (kb_options or {}).get("app_dir"),
-                               **({"raw": kb_options["update_raw"]} if kb_options and kb_options.get("update_raw") else {}))
+        self.brain = Brain(self.settings, self.keys, self.store)
+        self.backups = Backups(self.home, self.store, self.settings, self.keys)
+        ko = options or {}
+        self.updater = Updater(self.settings, ko.get("app_dir"),
+                               **({"raw": ko["update_raw"]} if ko.get("update_raw") else {}))
         self.httpd = None
         self.restart_requested = False
         self.last_ui = 0.0   # dernier signe de vie de la fenêtre (mode application)
@@ -70,42 +54,27 @@ class App:
         if self.settings.get("apps") is None:
             self.settings.update({"apps": launcher.DEFAULT_APPS})
         self.token = secrets.token_urlsafe(32)
-        self._migrate_imported_documents()
-        # espace de travail commun : artefacts, navigateur, images, missions multi-outils
+        # espace de travail commun : artefacts et images affichés, navigateur, anciens projets
         self.bus = EventBus()
         self.ws = Workspace(self.store, self.home, self.bus, self.token)
         self.artifacts = Artifacts(self.ws, self.brain, self.settings)
         self.images = ImageService(self.ws, self.settings, self.keys)
         self.images.translate = self._prompt_to_english
         self.allow_private = bool(ko.get("allow_private", False))
-        self.browser = Browser(self.ws, self.settings, self.keys, self.research, self.allow_private,
-                               self.research.wiki, (ko.get("endpoints") or {}).get("brave"), ko.get("install_cmds"))
-        self.missions = Missions(self)
-        self.brain.missions = self.missions
+        self.browser = Browser(self.ws, self.settings, self.allow_private,
+                               ko.get("wikipedia"), ko.get("install_cmds"))
         self.milo = Milo(self.settings, self.keys, self.brain, self.home)
+        # 0.9.0 : anciens Projets -> projets Milo avec chat, sans perte,
+        # sauvegarde zip avant, anciennes données intactes (retour arrière).
+        try:
+            self.milo.migrate_legacy_projects(self.ws, self.store)
+        except Exception as e:
+            print(f"Migration des anciens projets impossible : {e}")
         self.remote_httpd = None
         try:
             self.ws.purge_temporary(int(self.settings.get("images_keep_days", 7)))
         except Exception as e:
             print(f"Nettoyage des images temporaires impossible : {e}")
-
-    def _migrate_imported_documents(self):
-        """v0.1 rangeait les documents importés dans la mémoire personnelle : on les déplace dans la base
-        de connaissances, sans rien perdre."""
-        with self.store.lock:
-            rows = self.store.db.execute(
-                "SELECT id, title, content FROM memories WHERE kind='connaissance' ORDER BY id").fetchall()
-        groups = {}
-        for r in rows:
-            body = re.sub(r"^\[[^\]]*\]\n", "", r["content"], count=1)
-            groups.setdefault(r["title"] or "Document importé", []).append((r["id"], body))
-        for title, parts in groups.items():
-            try:
-                self.kb.ingest(title, [("", "\n\n".join(b for _, b in parts))], "texte", "import (version 0.1)")
-            except Duplicate:
-                pass
-            for mid, _ in parts:
-                self.store.delete_memory(mid)
 
     def _prompt_to_english(self, text):
         """Description d'image en anglais pour les modèles Stable Diffusion locaux (modèle utilitaire)."""
@@ -135,7 +104,6 @@ class App:
         except Exception:
             pass
         self.store.close()
-        self.kb.close()
 
     def state(self):
         return {
@@ -145,15 +113,12 @@ class App:
             "categories": mem.CATEGORIES,
             "kinds": mem.KINDS,
             "natures": mem.NATURES,
-            "strategies": STRATEGIES,
             "stats": self.store.stats(),
-            "kb": self.kb.stats(self.settings.get("kb_stale_days", 180)),
             "activity": self.brain.activity,
             "key_storage": SCHEME,
             "data_dir": str(self.home),
             "default_personality": DEFAULT_PERSONALITY,
             "embedding_active": self.brain.embedding_ref(),
-            "modules": [{"key": k, "label": l, "color": c} for k, l, c in MODULES],
             "update": self.updater.info(),
             "first_run": not self.settings.get("user_name") and self.store.stats()["messages"] == 0,
             "workspace": self.ws.stats(),
@@ -318,7 +283,7 @@ def make_handler(app: App):
                     raise HttpError(403, "Adresse non autorisée")
                 try:
                     data, ctype, _ = fetch_url(url, app.allow_private, 20)
-                except CollectError as e:
+                except WebError as e:
                     raise HttpError(502, str(e)) from None
                 real = sniff(data) or ("image/svg+xml" if b"<svg" in data[:2000] else "")
                 if not real:
@@ -397,7 +362,7 @@ def make_handler(app: App):
             self.wfile.write(body)
 
         def _events(self, q):
-            """Flux d'événements de l'espace de travail (missions, agents, navigateur, artefacts, images)."""
+            """Flux d'événements de l'espace de travail (navigateur, artefacts, images)."""
             try:
                 last = int((q.get("since") or ["0"])[0])
             except ValueError:
@@ -440,20 +405,6 @@ def make_handler(app: App):
         # ----- API -----
         def _api(self, method, path, q):
             b, s = app.brain, app.store
-            m_exp = re.match(r"^/api/hub/exports/([\w.\-]+\.zip)$", path)
-            if m_exp and method == "GET":
-                target = (app.home / "exports" / m_exp.group(1)).resolve()
-                if (app.home / "exports").resolve() not in target.parents or not target.is_file():
-                    raise HttpError(404, "Export introuvable")
-                return self._send(200, target.read_bytes(), "application/zip")
-            if path.startswith(("/api/kb/", "/api/hub/", "/api/research")) or path == "/api/global-search":
-                try:
-                    res = kb_api.handle(app, method, path, q, self._body)
-                except kb_api.Bad as e:
-                    raise HttpError(e.code, str(e)) from None
-                if res is None:
-                    raise HttpError(404, "Route inconnue")
-                return self._json(res)
             if path == "/api/events" and method == "GET":
                 return self._events(q)
             if path.startswith("/api/milo/"):
@@ -481,15 +432,8 @@ def make_handler(app: App):
                 body = self._body()
                 if "apps" in body:
                     body["apps"] = launcher.clean_apps(body["apps"])
-                if "library_folder" in body:
-                    body["library_folder"] = str(body["library_folder"] or "").strip().strip('"')[:500]
-                if "research_on_gap" in body and body["research_on_gap"] not in ("proposer", "jamais"):
-                    body["research_on_gap"] = "proposer"
-                for key, allowed in (("orchestrator_decompose", ("auto", "jamais")),
-                                     ("orchestrator_verify", ("auto", "toujours", "jamais")),
-                                     ("memory_update_mode", ("valider", "auto")),
+                for key, allowed in (("memory_update_mode", ("valider", "auto")),
                                      ("browser_engine", ("auto", "lecture", "chromium")),
-                                     ("browser_agent_engine", ("lecture", "chromium")),
                                      ("browser_chromium_channel", ("auto", "msedge", "chrome", "chromium")),
                                      ("browser_search_engine", tuple(studio_api.SEARCH_PAGES)),
                                      ("image_provider", ("gemini", "cloudflare", "comfyui")),
@@ -514,10 +458,7 @@ def make_handler(app: App):
                         raise HttpError(400, "Nom de modèle invalide")
                 if "image_cf_account" in body and not re.fullmatch(r"[0-9a-fA-F]{32}|", str(body["image_cf_account"] or "")):
                     raise HttpError(400, "Identifiant de compte Cloudflare invalide (32 caractères hexadécimaux)")
-                for key, lo, hi in (("orchestrator_max_steps", 2, 8), ("orchestrator_max_calls", 4, 40),
-                                    ("orchestrator_max_seconds", 30, 1800), ("mission_max_steps", 2, 10),
-                                    ("mission_max_seconds", 60, 3600), ("mission_pages", 1, 6),
-                                    ("mission_fix_attempts", 0, 3), ("images_keep_days", 1, 90)):
+                for key, lo, hi in (("images_keep_days", 1, 90),):
                     if key in body:
                         try:
                             body[key] = max(lo, min(hi, int(body[key])))
@@ -546,16 +487,6 @@ def make_handler(app: App):
                 app.restart_requested = True
                 threading.Timer(0.4, app.httpd.shutdown).start()
                 return self._json({"ok": True})
-
-            if path == "/api/sphere" and method == "GET":
-                return self._json(app.sphere.build())
-            if path == "/api/sphere/version" and method == "GET":
-                return self._json({"version": app.sphere.version()})
-            if path == "/api/sphere/node" and method == "GET":
-                d = app.sphere.detail((q.get("id") or [""])[0])
-                if not d:
-                    raise HttpError(404, "Cet élément n'existe plus")
-                return self._json(d)
 
             if path == "/api/apps/launch" and method == "POST":
                 query = str(self._body().get("query") or "")
@@ -613,9 +544,18 @@ def make_handler(app: App):
             if path == "/api/search" and method == "GET":
                 return self._json(s.search_messages((q.get("q") or [""])[0], None, 30))
 
+            if path == "/api/global-search" and method == "GET":
+                # Ctrl+K : mémoire + conversations (connaissances enlevées en 0.9.0)
+                query = (q.get("q") or [""])[0]
+                mems = [{"id": m["id"], "category": m.get("category", ""),
+                         "content": m.get("content", "")}
+                        for m in s.search_memories(query, top_k=8)]
+                return self._json({"memories": mems,
+                                   "messages": s.search_messages(query, None, 20)})
+
             if path == "/api/brain" and method == "GET":
                 return self._json({"stats": s.run_stats(), "runs": s.runs(int((q.get("limit") or ["25"])[0])),
-                                   "habits": s.observed_habits(), "strategies": STRATEGIES})
+                                   "habits": s.observed_habits()})
             if path == "/api/memories/deleted" and method == "GET":
                 return self._json(s.deleted_memories())
             if path == "/api/memories/projects" and method == "GET":
@@ -630,9 +570,6 @@ def make_handler(app: App):
                 p = s.get_proposal(int(m_prop.group(1)))
                 res = s.decide_proposal(int(m_prop.group(1)), action == "accepter",
                                         b.embed(p["content"]) if p and action == "accepter" else None)
-                if res:
-                    app.hub.forget(f"m:{res['id']}")
-                    app.hub.integrate(f"m:{res['id']}")
                 s.log_action("mémoire", f"proposition {m_prop.group(1)} {'acceptée' if action == 'accepter' else 'refusée'}")
                 return self._json({"ok": True, "memory": res})
             m_ver = re.match(r"^/api/memories/(\d+)/(versions|restore)$", path)
@@ -644,8 +581,6 @@ def make_handler(app: App):
                     vid = int(self._body().get("version_id") or 0)
                     v = next((x for x in s.versions(mid) if x["id"] == vid), None)
                     res = s.restore_version(mid, vid, b.embed(v["content"]) if v else None)
-                    app.hub.forget(f"m:{mid}")
-                    app.hub.integrate(f"m:{mid}")
                     s.log_action("mémoire", f"souvenir {mid} restauré (version {vid})")
                     return self._json(res)
 
@@ -669,7 +604,6 @@ def make_handler(app: App):
                 res = s.add_memory(content, body.get("category", "divers"), body.get("importance", 3),
                                    body.get("kind", "durable"), "manuel", body.get("days"), ext=b.embed(content),
                                    nature=body.get("nature"), project=body.get("project"))
-                app.hub.integrate(f"m:{res['id']}")
                 return self._json(s.get_memory(res["id"]))
             if m and m.group(1) == "memories":
                 mid = int(m.group(2)) if m.group(2).isdigit() else -1
@@ -679,30 +613,13 @@ def make_handler(app: App):
                     res = s.update_memory(mid, body, ext)
                     if not res:
                         raise HttpError(404, "Souvenir introuvable")
-                    if body.get("content"):
-                        app.hub.forget(f"m:{mid}")
-                        app.hub.integrate(f"m:{mid}")
                     return self._json(res)
                 if method == "DELETE":
                     s.delete_memory(mid)
-                    app.hub.forget(f"m:{mid}")
                     return self._json({"ok": True})
 
             if path == "/api/memories/reindex" and method == "POST":
                 return self._json(b.reindex())
-
-            if path == "/api/knowledge/import" and method == "POST":
-                body = self._body()
-                text = str(body.get("text") or "").strip()
-                title = str(body.get("title") or "Document").strip()[:120]
-                if not text:
-                    raise HttpError(400, "Document vide")
-                if len(text) > 2_000_000:
-                    raise HttpError(413, "Document trop long (2 Mo de texte au maximum)")
-                try:
-                    return self._json(b.import_knowledge(title, text))
-                except Duplicate as e:
-                    raise HttpError(409, str(e)) from None
 
             if path == "/api/backups" and method == "GET":
                 return self._json(app.backups.list())
@@ -725,10 +642,7 @@ def make_handler(app: App):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Accel-Buffering", "no")
             self.end_headers()
-            opts = {"artifact_id": body.get("artifact_id"), "selection": body.get("selection"),
-                    "tool": body.get("tool") if body.get("tool") in ("image", "artifact", "web", "page") else None,
-                    "tab_id": body.get("tab_id")}
-            gen = app.brain.chat(cid, text, body.get("model") or "auto", body.get("deep"), opts)
+            gen = app.brain.chat(cid, text, body.get("model") or "auto", body.get("deep"))
             try:
                 for ev in gen:
                     self.wfile.write(f"data: {json.dumps(ev, ensure_ascii=False)}\n\n".encode("utf-8"))
@@ -891,8 +805,7 @@ def main(argv=None):
         while True:
             time.sleep(min(15.0, idle / 4))
             quiet = time.time() - (app.last_ui or started)
-            busy = not app.kbs.idle.is_set() or not app.research.idle.is_set()
-            if quiet > (idle if app.last_ui else idle * 2.5) and not busy:
+            if quiet > (idle if app.last_ui else idle * 2.5)  :
                 print("Fenêtre fermée : arrêt de Milo.")
                 httpd.shutdown()
                 return

@@ -42,11 +42,6 @@ DEFAULTS = {
     "memory_top_k": 8,
     "search_past_conversations": True,
     "deep_mode_default": False,
-    "orchestrator_decompose": "auto",   # "auto" : les tâches complexes sont découpées en étapes ; "jamais"
-    "orchestrator_verify": "auto",      # "auto" (tâches complexes et réflexion approfondie), "toujours" ou "jamais"
-    "orchestrator_max_steps": 6,        # étapes au plus pour une tâche décomposée
-    "orchestrator_max_calls": 12,       # appels aux modèles au plus pour une seule réponse (garde-fou anti-boucle)
-    "orchestrator_max_seconds": 300,    # durée maximale des étapes d'une réponse
     "memory_update_mode": "valider",    # mise à jour d'un souvenir existant : "valider" (vous décidez) ou "auto"
     "memory_query_expansion": True,     # demande personnelle sans résultat : recherche reformulée par le modèle
     "habits_in_context": True,          # transmettre au modèle le résumé des habitudes observées (20 messages au moins)
@@ -54,21 +49,6 @@ DEFAULTS = {
     "max_tokens": 4096,
     "history_chars": 24000,
     "backup_keep": 7,
-    "kb_enabled": True,            # interroger la base de connaissances pendant les conversations
-    "kb_top_k": 6,
-    "kb_graph_auto": True,         # extraire les relations à l'import (un appel au modèle utilitaire)
-    "kb_auto_categorize": True,
-    "kb_require_validation": True, # les propositions d'enrichissement attendent votre accord
-    "kb_stale_days": 180,
-    "kb_wikipedia_lang": "fr",
-    "kb_auto_links": True,         # relier chaque nouvelle connaissance à ce qui existe déjà
-    "library_folder": "",          # dossier du PC indexé automatiquement (bibliothèque technique)
-    "library_watch": False,        # réanalyser ce dossier régulièrement
-    "library_scan_minutes": 10,
-    "research_sources": {"wikipedia": True, "hal": True, "openalex": True, "arxiv": True, "web": True},
-    "research_require_validation": True,   # rien n'entre dans la base sans votre accord
-    "research_on_gap": "proposer",         # "proposer" une recherche quand la base ne sait pas, ou "jamais"
-    "research_watch": True,                # veille : relancer les sujets suivis à leur échéance
     "update_check": True,          # chercher les mises à jour au démarrage puis toutes les 6 heures
     "update_repo": "",             # dépôt GitHub public des versions (vide : dépôt officiel de Milo)
     "voice_wake_word": "milo",   # mot-clé du mode mains libres
@@ -80,17 +60,8 @@ DEFAULTS = {
     "voice_silence_ms": 1300,      # silence qui marque la fin d'une phrase
     "voice_followup_s": 12,        # durée d'écoute après une réponse, sans redire le mot-clé
     "apps": None,                  # applications que l'assistant a le droit de lancer (None = liste d'origine)
-    # --- espace de travail : missions multi-outils, artefacts, navigateur, images (0.7)
-    "mission_auto_tools": True,    # Milo choisit seul les outils (images, artefacts, navigateur) depuis la conversation
-    "mission_web_auto": True,      # une demande qui exige Internet déclenche une recherche web vérifiée
-    "mission_confirm_plan": False, # valider chaque plan de mission avant son exécution
-    "mission_max_steps": 8,
-    "mission_max_seconds": 900,
-    "mission_pages": 4,            # pages lues au plus par recherche web
-    "mission_fix_attempts": 1,     # corrections automatiques d'un artefact en erreur
-    "mission_runtime_check": True, # exécuter l'artefact dans un Chromium isolé pour y chercher les erreurs
+    # --- espace de travail : navigateur, artefacts et images affichés dans le chat/projet
     "browser_engine": "auto",      # "auto" (Chromium s'il est installé), "lecture" ou "chromium"
-    "browser_agent_engine": "lecture",
     "browser_chromium_channel": "auto",   # navigateur piloté : auto (Edge sous Windows), msedge, chrome, chromium
     "browser_search_engine": "duckduckgo",  # moteur des recherches tapées dans la barre d'adresse (mode Chromium)
     "image_provider": "cloudflare",  # "cloudflare" (FLUX, gratuit dans une limite quotidienne) ou "gemini" (payant)
@@ -128,6 +99,21 @@ DEFAULTS = {
 }
 
 
+# Réglages des fonctions supprimées en 0.9.0 (sphère, connaissances/chercheur/bibliothèque,
+# outils et missions du chat, orchestrateur) : purgés des anciens settings.json au chargement.
+OBSOLETE_SETTINGS = (
+    "auto_route", "routes", "milo_legacy_auto_route",
+    "kb_enabled", "kb_top_k", "kb_graph_auto", "kb_auto_categorize", "kb_require_validation",
+    "kb_stale_days", "kb_wikipedia_lang", "kb_auto_links",
+    "library_folder", "library_watch", "library_scan_minutes",
+    "research_sources", "research_require_validation", "research_on_gap", "research_watch",
+    "orchestrator_decompose", "orchestrator_verify", "orchestrator_max_steps",
+    "orchestrator_max_calls", "orchestrator_max_seconds",
+    "mission_auto_tools", "mission_web_auto", "mission_confirm_plan", "mission_max_steps",
+    "mission_max_seconds", "mission_pages", "mission_fix_attempts", "mission_runtime_check", "browser_agent_engine",
+)
+
+
 def _merge(base: dict, over: dict) -> dict:
     out = copy.deepcopy(base)
     for k, v in (over or {}).items():
@@ -148,7 +134,7 @@ class Settings:
                 self.data = _merge(DEFAULTS, json.loads(path.read_text(encoding="utf-8")))
             except (ValueError, OSError):
                 path.rename(path.with_suffix(".corrupt.json"))
-        for obsolete in ("auto_route", "routes", "milo_legacy_auto_route"):
+        for obsolete in OBSOLETE_SETTINGS:
             self.data.pop(obsolete, None)
         self.save()
 

@@ -1,7 +1,7 @@
 {
  "app": "jarvis",
- "version": "0.8.9",
- "notes": "Nettoyage sans risque : tableau de bord retiré, ancien routage et code mort enlevés, README condensé, sauvegarde incluant les projets Milo.",
+ "version": "0.9.0",
+ "notes": "Grand nettoyage : sphère, connaissances, chercheur, outils du chat, Images et Artefacts enlevés. Structure comme Claude : colonne de gauche, chats et projets, chaque projet avec son chat, résultat final à droite.",
  "published": "2026-12-29",
  "files": {
   "Installer Jarvis.bat": {
@@ -13,8 +13,8 @@
    "size": 426
   },
   "README.md": {
-   "sha256": "fa246f6863f8edbb4866e25a12c4b80875fe68e9f7abed65e39fc03253800592",
-   "size": 10645
+   "sha256": "ecacf6a79f60e8ad15030b0544a757a7309f8084c6ace91f4ab1934644b0df1f",
+   "size": 11998
   },
   "install.ps1": {
    "sha256": "0b6372d629e8c0604269d3b0a7d7fd02fc5d3aef45e1660dfda4ba82ed5a29cc",
@@ -29,7 +29,7 @@
    "size": 27304
   },
   "jarvis_core/__init__.py": {
-   "sha256": "7a47694cd75d370c52db612e1bb398b083607240521e88558d773e1f4a668e70",
+   "sha256": "6fdf54381172ae8d1fef657f70a6a368ab76ab60349e5568d41630bfc7a8d661",
    "size": 102
   },
   "jarvis_core/__main__.py": {
@@ -41,115 +41,75 @@
    "size": 35731
   },
   "jarvis_core/backup.py": {
-   "sha256": "7d3745ce2ccf8f15a1f459af75670eb4b07d77f57062c8c4496922973945d4d3",
-   "size": 7497
+   "sha256": "2721a32f6ff5351b4c3e174bc5b122a486f4d39f12a9ac0fd19f6952745b7566",
+   "size": 7537
   },
   "jarvis_core/brain.py": {
-   "sha256": "d2a728a8ac8309a5298466d675565e909a0ffddbbf08def418c275d054f11524",
-   "size": 41763
+   "sha256": "ccb2b73668147d2544d20e22510c98c40d432c7be59cbaf8abf57c8d1dcf0266",
+   "size": 32817
   },
   "jarvis_core/browser.py": {
-   "sha256": "5158fc8e7a469a61cee4b503ea431ec7fbe7ba371be2c1707e66c968b692bf27",
-   "size": 46967
-  },
-  "jarvis_core/collect.py": {
-   "sha256": "b638ccb43ce727a12cd2e165befef1daba245039001272270064b539d733c29f",
-   "size": 34565
+   "sha256": "c28d5a30658c97cc0a43147158ab6a5b7303d6e2de659e31057d4e353cc417a4",
+   "size": 40894
   },
   "jarvis_core/config.py": {
-   "sha256": "40525bd4ec0422d9e01f55c58aa954080a21ed00be67f1f8ec77c32a62aa4ea4",
-   "size": 10445
+   "sha256": "1bbced0a0fcffca3ab78b87865f55ccf7531f16d5e35ca2530b9b83bd6274c32",
+   "size": 9018
   },
   "jarvis_core/extract.py": {
-   "sha256": "b7d35ed781031a71d29be88a60eb680518bed23165effaeda9e53d6b4c344e88",
-   "size": 13881
-  },
-  "jarvis_core/hub.py": {
-   "sha256": "26d01605aeae4e5944fb8ce3b56a2f28a8373c6534e943deb4fdc8a09f56dd32",
-   "size": 23956
+   "sha256": "7ac46c5bd0c96ffb14413a956bc0ad3facbde780c96c4712162c504804f02a07",
+   "size": 2026
   },
   "jarvis_core/images.py": {
    "sha256": "67bef3fa9c4df3c089018d7fa603a3efeb1cf5a0ede7d38fb72ec47c60931aec",
    "size": 35302
   },
-  "jarvis_core/kb_api.py": {
-   "sha256": "9663a9b88e57c5e5d1753918b50e59b89c78580cdc134c311373b8dbe23ab5c4",
-   "size": 15906
-  },
   "jarvis_core/keystore.py": {
    "sha256": "3e9f6cbb09335874ed54ddb18639bab13888d7b48f8d8a7d4ded9e4f1584864f",
    "size": 3306
-  },
-  "jarvis_core/knowledge.py": {
-   "sha256": "274cc3f13169821d74a014f802464555fb2947a6ddb22af67f92d0cf7d457e7b",
-   "size": 54342
   },
   "jarvis_core/launcher.py": {
    "sha256": "23e201e959adbffee57efcd935f6a447f8d9648be56ac552c937c476aa117ce8",
    "size": 1908
   },
-  "jarvis_core/library.py": {
-   "sha256": "605aa79421ccc1fd535b2abb170f1c44c1443ad8a794895088a6f1df3dfacc66",
-   "size": 17599
-  },
   "jarvis_core/memory.py": {
-   "sha256": "c10c25460698d35bf3826fa7f96f27050fd01a384581a3cdf5e378a306878351",
-   "size": 36328
+   "sha256": "5af0c07dba8b6852dc13d8821705cf6abf07c7d2a5c0d70f3edbaf5e7026fa1c",
+   "size": 35615
   },
   "jarvis_core/milo.py": {
-   "sha256": "df49379190fec965d95ae2e8949505ac8117fe45d08b4ee79471724bd2e9d3a2",
-   "size": 118244
+   "sha256": "55e9c53672ea42e028d79c2add685ae356592efaea8e341e0682aa6ab7019d33",
+   "size": 127973
   },
   "jarvis_core/milo_api.py": {
-   "sha256": "067c54c2d86729109298d5f434aa4d7901d6b787770941938999c800994ef759",
-   "size": 8357
-  },
-  "jarvis_core/missions.py": {
-   "sha256": "7f5f81740a6c2f7e4a72d374241d18a4dc07d9a1cf156ff2af0c77eccdf27673",
-   "size": 60804
-  },
-  "jarvis_core/orchestrator.py": {
-   "sha256": "0e5cbb4684ddd65e6ffd8e650c6d1678cdde1b9a9e7d3cb4e9cf94088f626b05",
-   "size": 17326
+   "sha256": "ecacc8dfd65468104c56612cd114269504d40379cbbb170563a771c91e53962e",
+   "size": 8851
   },
   "jarvis_core/providers.py": {
    "sha256": "d6437a90dc398e000810459ad48cbb67f9c862259447f0ed04270a2019cb0afe",
    "size": 13368
   },
-  "jarvis_core/research.py": {
-   "sha256": "31a41457c91663d02af60620d6cc69c5cd70a6fd96cf34a2c3a80cc101c947b3",
-   "size": 48050
-  },
   "jarvis_core/server.py": {
-   "sha256": "368a3b8021aa92496b5289a792a61308464ec7e634175e65c68ce688c8df8ec5",
-   "size": 46689
-  },
-  "jarvis_core/sphere.py": {
-   "sha256": "cfdb89c0ba922eee12a555a9ddd4c94c801005e7bf4c100a8074b4405139db18",
-   "size": 25243
+   "sha256": "8a2d64fe041f2212d121900daf0c552998e8212814ffda707fb3916339132d51",
+   "size": 41484
   },
   "jarvis_core/studio_api.py": {
-   "sha256": "3959223213d2554080709f6a23e72745cb6e004fa83a1e1045813fe60c5ca083",
-   "size": 20249
-  },
-  "jarvis_core/tools.py": {
-   "sha256": "738bf329e0da027601fb971699f3901e34e7f23b406206bb56a7c259151744e6",
-   "size": 7543
+   "sha256": "083b6a06bd5df537594ae1ee65d707dad8140e442c7febbaeb0a6938dda7b408",
+   "size": 16164
   },
   "jarvis_core/updater.py": {
    "sha256": "dd832d2b141b80318b91c3001d63603723c55b0b0bccf1b54d437309ea54fa62",
    "size": 10832
   },
-  "jarvis_core/vectors.py": {
-   "sha256": "78e1c298463b4765474577255c97e6048df414a0451cbea6892075606133374c",
-   "size": 6338
+  "jarvis_core/webfetch.py": {
+   "sha256": "14af8e56e04994a3bacfdd5057390e4de83d3cc2671cb536fa46995e67a0ac3a",
+   "size": 4001
   },
   "jarvis_core/workspace.py": {
-   "sha256": "3f97e9f6f5639ef1cc94f703152a4622d02367b0053c9fdf8ddb35f7efcef1dc",
-   "size": 24730
+   "sha256": "6390992b4d58cd29fd005e9c4f0e491c71dfc032e1c99d6078d9fa8dc7a3cc3d",
+   "size": 24887
   },
   "package.json": {
-   "sha256": "a09be02e8649fb39159b1a7b3e6f54967c43a03ecb9ed81686ff98858ab75854",
+   "sha256": "c6109e7af2d71bf58b3ac4e118cc29df70e0e092540f1bed15f0b64b2283eafd",
    "size": 633
   },
   "run.py": {
@@ -157,140 +117,96 @@
    "size": 221
   },
   "tests/demo_server.py": {
-   "sha256": "b11cadf2b10ebbe3f030eabb0152fc2b38dd7840d60f8c4f2b822d39ee71ea47",
-   "size": 10945
+   "sha256": "308676b0468d6379ee0de9f324b5e7a5865cf441f2583f53965c3f0953193c21",
+   "size": 6035
   },
   "tests/e2e.mjs": {
-   "sha256": "523f99d88b9933ed03d035fe85773a5db9c9bcca511a79538b97905332e279d1",
-   "size": 47839
+   "sha256": "92965c125388a8cda47fa7717b404df5bfa22b0a6cec7e3e9ed611f19f62fd2c",
+   "size": 1687
   },
   "tests/fakes.py": {
-   "sha256": "f155cced85e16509719352bce7c3be43b0d956ca109a394375eb98702d9c5656",
-   "size": 25876
+   "sha256": "e56ebc1b0c41bc2f97d8735999c08ccad0832041df23363da054ceb8847d5c8c",
+   "size": 21475
   },
   "tests/test_brain.py": {
-   "sha256": "5f7858352a3857f92ea45a76d8b3254e0a304884d27ca70d9bb4e9538d987088",
-   "size": 27268
+   "sha256": "cf434ddd43d6efb98480a63fe57ba1e668205af2fbee67c5fbafc0bc7f12d6d8",
+   "size": 20879
   },
   "tests/test_core.py": {
-   "sha256": "99c7f3e1bb98b88606a464b9eb6bffd52b35205865ec0420b15b632afb9388ef",
-   "size": 29125
-  },
-  "tests/test_knowledge.py": {
-   "sha256": "f838b694e9ee512133de364cfb944e19491402d2bc20badbeebf4752e8483495",
-   "size": 25391
+   "sha256": "44d812c8d548c4b449459267c3502b4ddccdacc0cea4fc304e61ecd8e95d3bb3",
+   "size": 29554
   },
   "tests/test_milo.py": {
-   "sha256": "bc0809bf32c139a9cab735ebe4b74332a9d78815bf6f0d99a68f677c6baf479e",
-   "size": 54642
-  },
-  "tests/test_modules.py": {
-   "sha256": "d2b54d372e49efd666ab6d672971b77e248e918b21dd67fb3c48c05d999945ed",
-   "size": 47420
-  },
-  "tests/test_sphere_voice.py": {
-   "sha256": "a1e92165d4b031129648a17e6aead29dd1f3030210ecc2e6f42c0bb79d641934",
-   "size": 11866
+   "sha256": "fca3b34b73927cdb3c2b330fc4832bc033d8bab02fa64af67304ff898d3e9eaf",
+   "size": 57615
   },
   "tests/test_studio.py": {
-   "sha256": "e232e6e00d7b99be21c14aae1191e1dd0b919637302857078f0520d066d31d36",
-   "size": 49494
+   "sha256": "2cfb89f2356d8209ac33aa2b8da814bc2342996a8784505684d0fdce1d59bd92",
+   "size": 34879
   },
   "tests/test_update.py": {
    "sha256": "c9dfc939d7204f024f4bd33393dcc74141b541a6c394b522783ba8e03c2700c6",
    "size": 12421
+  },
+  "tests/test_voice_apps.py": {
+   "sha256": "d333a9f0160504de9cfc8ca4296dc09173a12d43b63a05451064adc8675448fd",
+   "size": 4556
   },
   "tools/publish.py": {
    "sha256": "5939152a70bc140e22434970f40581e4d8378cc20660dff97cd3d80ae80b3460",
    "size": 1094
   },
   "ui/api.ts": {
-   "sha256": "748bd5031e4961bd7792eb7017f4aa64b6ec3f7728bbc6d11ce7e492d82508c7",
-   "size": 7373
-  },
-  "ui/artifacts.tsx": {
-   "sha256": "49b59b66e3e4dfdc6266c88de29ae25883d27a8be0af6c7ef3999c5c6d01ae58",
-   "size": 17947
+   "sha256": "2fb37801f100bab438597a2222bb21e837138b8af63b91866043c5a019199421",
+   "size": 5327
   },
   "ui/browser.tsx": {
-   "sha256": "83640d29988be9c42e35940cd4db3238aa568d5ed0dfe5663edb1ef8eb18cfa9",
-   "size": 21366
-  },
-  "ui/center.tsx": {
-   "sha256": "dedbc80585359eecb7875658d80d2d0fb574c92db00e02b47a8596ccd6943baa",
-   "size": 25475
+   "sha256": "eabddf990dfe5e395574408d7e5a93cc8a351c251d973c284a7db95e9bc0a808",
+   "size": 21062
   },
   "ui/chat.tsx": {
-   "sha256": "1c2579ab66e93efa655fbd62c15eb3dc49193ab042a58c327978cb35025ee7c0",
-   "size": 42537
+   "sha256": "41937975d0281e71fe6a427584c6a1be4189b150c2c6b7e3bb64b518e57a4ca8",
+   "size": 24921
   },
   "ui/common.tsx": {
-   "sha256": "c2a5aab3d1acd6946ca67d3a45d39a7f82cf895c260be658801125671bce8e7f",
-   "size": 7072
-  },
-  "ui/images.tsx": {
-   "sha256": "56a45b0a0ebb0f05c745b9575903f9677bf63261e7c08aa19a613aded9ec7f91",
-   "size": 11353
-  },
-  "ui/kbtypes.ts": {
-   "sha256": "54dfbf10bf8fdf2d5c740e1d3060a8d57c25397dc38114930d5867100b3188cd",
-   "size": 2654
-  },
-  "ui/knowledge.tsx": {
-   "sha256": "6b9bf8c8785b93379bf14d81bb5a441803e0adcbba497aaf396a69b73dcf36aa",
-   "size": 43767
+   "sha256": "234a90f4d41256759e738ef5a2e8ef389c412cab24e26f6d5b99db5993702eca",
+   "size": 6877
   },
   "ui/main.tsx": {
-   "sha256": "7973cf16c83927a741505484955a049f3dd06f1d133b5e33cd5f6a2bd44686be",
-   "size": 10076
+   "sha256": "cdf2154e8f29c865bf6daaffdcf3666b955cbcf8288acdfdc41015b15d71beef",
+   "size": 14447
   },
   "ui/milo.tsx": {
-   "sha256": "edbc96f21774f00b7f51fff691b0aeb8d076558c3af6a293d6eacdd7e99562d8",
-   "size": 29947
+   "sha256": "e85e8f56d3ccbfc510065672455830bcba8f8c532a07f45985e4446b11c4306b",
+   "size": 31865
   },
   "ui/panels.tsx": {
-   "sha256": "3b6d8ab7db7561d6523b4b53a60ad76f1f28d6fef398d20e3da0070da7b4bda3",
-   "size": 53828
-  },
-  "ui/projects.tsx": {
-   "sha256": "f1f4cf07b89935f72e4e76e20b60b4f4d204930005c2691220fef05b1c2b0221",
-   "size": 14458
-  },
-  "ui/research.tsx": {
-   "sha256": "44272d34829998d0ef69deb9b2d3850488dd2c8fc23397664ae5e102bc38e4d5",
-   "size": 18179
-  },
-  "ui/sphere.tsx": {
-   "sha256": "aee2247c7b428275f197f90868ec23698605110fa3c8138e2dd496b821317967",
-   "size": 21409
-  },
-  "ui/sphere3d.ts": {
-   "sha256": "56e6122a89f0431f15e223a8f96730097a172715fdb5fabcd8c457221bb85033",
-   "size": 24259
+   "sha256": "66bb21094361b2e187345b8d3539722e7774c0c1c3365c28c0c36263b8819e37",
+   "size": 48495
   },
   "ui/studio.tsx": {
-   "sha256": "7ef4ecb33fe09e7614404e9f749d654d9fedfff61bd6804bc90df20195996b66",
-   "size": 11690
+   "sha256": "bf5060b3fa8ec007e5f58842bafa2ec74c95e2ea8ff70062c7e1527823dc7129",
+   "size": 16176
   },
   "ui/update.tsx": {
-   "sha256": "e17b650bfe701f8f7aedfc7fa5f271754ade214e6b9ceba794673efa5f2b3a6f",
-   "size": 6609
+   "sha256": "5f071f02402da8f37ed86e916287279ec52197ed7c51e12c87099009525912cf",
+   "size": 6594
   },
   "ui/voice.ts": {
    "sha256": "4196a505b179d0f08870af0d1a2a8f788f24a5ca66bd76fd7c7c6d83f3ebd8aa",
    "size": 12520
   },
   "ui/workspace_settings.tsx": {
-   "sha256": "76e6b5acc65776b417b6da3a371c25ca596d25a036d84ea5d0886dadd2aa8609",
-   "size": 16001
+   "sha256": "0fbc532d3c1102177670efe05a7eeffee7308fad56166555b6dc322625020212",
+   "size": 4118
   },
   "web/app.css": {
-   "sha256": "de84522194fd01a66ee82c0ac163f3c8077bee67dff3428f96d43fa2667faa97",
-   "size": 64098
+   "sha256": "abb6e17538c9e522e3d2197b4ad0c64e72ca98d4c36f90d1d2f4ac4ae9d27cf2",
+   "size": 46561
   },
   "web/app.js": {
-   "sha256": "9461b808a316a314de15186892484fe6a7229e5c96c889f08ba2aa4629714ef4",
-   "size": 617641
+   "sha256": "350a4e06f76695d7a4ea2febe90f827ae1ecd76fc900088ce9677d3879b05e96",
+   "size": 441146
   },
   "web/icon.svg": {
    "sha256": "565f170402e6bd608cfa9fb9712e7df88d8cb2163ede94e957d25a5c176e0c7d",
@@ -301,5 +217,5 @@
    "size": 387
   }
  },
- "ref": "d9d0fa8e2f76fdd85eba466fba59472a8e07e144"
+ "ref": "beb9182c41365210ef42e1958b03313a58bcf074"
 }

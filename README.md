@@ -133,7 +133,10 @@ Bearer exigé pour les ordres. Le PC doit être allumé et Milo lancé.
 - **Mémoire personnelle** : souvenirs ajoutés, édités, supprimés et
   récupérables ; propositions de mise à jour à valider ; habitudes observées
   et emplacement des données dans Paramètres.
-- **Recherche globale** Ctrl+K : connaissances, mémoire, conversations.
+- **Recherche** Ctrl+K : mémoire et conversations.
+- **Chat simple** : Ollama local, Gemini Helium en secours, mémoire personnelle
+  en contexte, réflexion approfondie facultative (plan + vérification). Plus
+  d'outils ni de missions depuis la conversation.
 
 ## Navigateur internet
 
@@ -144,18 +147,36 @@ pas réussi ; bouton « Tester le navigateur » dans Réglages → Navigateur po
 le prouver en ouvrant une vraie page. Le mode Lecture reste un filet de
 sécurité, annoncé clairement quand il prend le relais. À ne pas confondre
 avec l'aperçu des sites fabriqués (panneau de droite, sans internet).
+Recherche tapée dans la barre d'adresse : le moteur choisi dans les réglages
+en mode Chromium ; Wikipédia uniquement en mode Lecture, sans clé ni token.
+Les Pages IA s'ouvrent comme des onglets Chromium ordinaires.
 
-## Connaissances, artefacts, images, projets
+## Artefacts, images, anciens projets
 
-- **Connaissances** : bibliothèque documentaire locale, import, recherche
-  sourcée (Wikipédia, HAL, arXiv, web), graphe et veille. Rien n'entre dans
-  la base sans votre accord.
-- **Artefacts** : bibliothèque des créations, versions et export ; le
-  visualiseur existe aussi dans le Chat et dans Projet Milo.
-- **Images** : génération via ComfyUI local, Cloudflare gratuit ou Gemini
-  payant, galerie et réglages fins.
-- **Projets** (ancien système) : conversations, artefacts, images et notes
-  rattachés à un projet. Distinct de Projet Milo, le chef d'agents.
+Plus d'onglets autonomes Images/Artefacts : ce sont des services internes.
+Le visualiseur d'artefact existe dans le Chat et dans Projet Milo (versions,
+export, modification), et les images générées s'affichent là où elles sont
+produites (génération via ComfyUI local, Cloudflare gratuit ou Gemini payant,
+réglages dans Paramètres). Les **anciens Projets** (conversations, artefacts,
+images et notes rattachés) sont conservés tels quels, distincts de Projet
+Milo, le chef d'agents.
+
+## Grand nettoyage 0.9.0
+
+Supprimés du backend : la sphère 3D ; les Connaissances, le Chercheur et la
+Bibliothèque (import documentaire, graphe, veille, recherche sourcée
+HAL/OpenAlex/arXiv/Brave) ; les outils et missions du chat et
+l'orchestrateur (décomposition en étapes). Le chat ne consulte plus aucune
+base documentaire et aucun token n'est requis pour ces anciennes fonctions ;
+leurs réglages (`kb_*`, `research_*`, `library_*`, `orchestrator_*`,
+`mission_*`) sont purgés des anciens `settings.json`.
+
+**`knowledge.db` est conservé sur le disque, intact mais inaccessible** :
+Milo ne l'ouvre plus, ne l'efface pas et la restauration d'une sauvegarde ne
+le remplace jamais. Les sauvegardes le copient tel quel s'il existe, pour ne
+rien perdre. Les données des anciens Projets et les anciennes missions
+enregistrées dans `jarvis.db` sont elles aussi conservées, sans être
+affichées.
 
 ## Modèles et clés API
 
@@ -168,9 +189,9 @@ un chat ou dans GitHub : uniquement dans la carte du fournisseur.
 
 ## Données et sauvegardes
 
-Tout est local, dans `%APPDATA%\Jarvis` : base, connaissances, réglages,
-clés chiffrées, fichiers, et `milo_projects/` (projets, résultats, imports,
-journal). Les sauvegardes (Paramètres → Sauvegardes, automatique une fois par
+Tout est local, dans `%APPDATA%\Jarvis` : base, réglages, clés chiffrées,
+fichiers, et `milo_projects/` (projets, résultats, imports, journal) — plus,
+le cas échéant, l'ancien `knowledge.db` conservé intact (voir ci-dessus). Les sauvegardes (Paramètres → Sauvegardes, automatique une fois par
 jour) incluent tout cela, projets Milo compris ; la restauration remplace
 l'état par celui de la sauvegarde, après une sauvegarde de sécurité de
 l'état actuel. Les anciennes sauvegardes sans `milo_projects/` ne touchent
@@ -181,7 +202,7 @@ pas aux projets existants.
 Suites automatisées, sans clé ni réseau externe (fournisseurs simulés) :
 
 ```text
-python -m unittest tests.test_milo tests.test_core tests.test_brain tests.test_update
+python -m unittest tests.test_milo tests.test_core tests.test_brain tests.test_studio tests.test_voice_apps tests.test_update
 ```
 
 L'interface se recompile avec esbuild (`npm run build`, produit `web/app.js`).
@@ -190,8 +211,8 @@ connexion réelle aux comptes des pages IA.
 
 ## Organisation
 
-- `jarvis_core/` : le moteur (cerveau, mémoire, Milo chef d'agents,
-  navigateur, connaissances, sauvegardes, mises à jour).
+- `jarvis_core/` : le moteur (cerveau du chat, mémoire, Milo chef d'agents,
+  navigateur, artefacts/images internes, sauvegardes, mises à jour).
 - `ui/` : l'interface React/TypeScript, compilée dans `web/app.js`.
 - `tests/` : les suites automatisées.
 - `tools/publish.py` : régénère `manifest.json` pour publier une version.

@@ -137,7 +137,7 @@ class Fake:
 
 
 class FakeWeb:
-    """Faux site web + fausse API Wikipédia (format MediaWiki), pour tester la collecte."""
+    """Faux site web + fausse recherche Wikipédia (format MediaWiki), pour le navigateur."""
 
     def __init__(self):
         self.pages = {}      # chemin -> (type de contenu, octets)
@@ -191,81 +191,6 @@ class FakeWeb:
         self.httpd.daemon_threads = True
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
-
-    def stop(self):
-        self.httpd.shutdown()
-        self.httpd.server_close()
-
-
-class FakeScience:
-    """Fausses API arXiv (Atom), OpenAlex, HAL et Brave Search, au format de fil des vraies, pour tester le chercheur."""
-
-    def __init__(self):
-        self.arxiv, self.openalex, self.hal, self.brave = [], [], [], []
-        self.hits, self.pages = [], {}
-        me = self
-
-        class H(BaseHTTPRequestHandler):
-            def log_message(self, *a):
-                pass
-
-            def _send(self, raw, ctype="application/json", code=200):
-                self.send_response(code)
-                self.send_header("Content-Type", ctype)
-                self.send_header("Content-Length", str(len(raw)))
-                self.end_headers()
-                self.wfile.write(raw)
-
-            def do_GET(self):
-                from urllib.parse import parse_qs, urlparse
-                from xml.sax.saxutils import escape
-                u = urlparse(self.path)
-                q = {k: v[0] for k, v in parse_qs(u.query).items()}
-                me.hits.append((u.path, q, dict(self.headers)))
-                if u.path == "/arxiv":
-                    assert q["search_query"].startswith("all:") and "max_results" in q
-                    entries = "".join(
-                        f"<entry><id>http://arxiv.org/abs/{e['id']}</id><title>{escape(e['title'])}</title>"
-                        f"<summary>{escape(e['summary'])}</summary><published>2026-03-01T00:00:00Z</published>"
-                        f"<author><name>A. Auteur</name></author></entry>" for e in me.arxiv[: int(q["max_results"])])
-                    return self._send(f'<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">{entries}</feed>'.encode(),
-                                      "application/atom+xml")
-                if u.path == "/openalex/works":
-                    assert "search" in q and "per_page" in q
-                    res = []
-                    for w in me.openalex[: int(q["per_page"])]:
-                        inv = {}
-                        for i, word in enumerate(w["abstract"].split()):
-                            inv.setdefault(word, []).append(i)
-                        res.append({"id": f"https://openalex.org/{w['id']}", "doi": f"https://doi.org/10.1000/{w['id']}",
-                                    "display_name": w["title"], "publication_date": "2025-06-01", "type": "article",
-                                    "is_retracted": w.get("retracted", False), "abstract_inverted_index": inv,
-                                    "authorships": [{"author": {"display_name": "B. Chercheuse"}}],
-                                    "primary_location": {"source": {"display_name": "Journal of Tests", "type": "journal"}}})
-                    return self._send(json.dumps({"results": res}).encode())
-                if u.path == "/hal":
-                    assert q["wt"] == "json" and "fl" in q
-                    docs = [{"halId_s": d["id"], "title_s": [d["title"]], "abstract_s": [d["abstract"]],
-                             "uri_s": f"https://hal.science/{d['id']}", "authFullName_s": ["C. Doctorant"],
-                             "publicationDateY_i": 2024, "docType_s": d.get("type", "ART")} for d in me.hal[: int(q["rows"])]]
-                    return self._send(json.dumps({"response": {"numFound": len(docs), "docs": docs}}).encode())
-                if u.path == "/brave":
-                    if self.headers.get("X-Subscription-Token") != "cle-brave":
-                        return self._send(b'{"error":"unauthorized"}', code=401)
-                    res = [{"title": b["title"], "url": b["url"], "description": ""} for b in me.brave[: int(q["count"])]]
-                    return self._send(json.dumps({"web": {"results": res}}).encode())
-                if u.path in me.pages:
-                    return self._send(me.pages[u.path].encode("utf-8"), "text/html; charset=utf-8")
-                self._send(b"{}", code=404)
-
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
-        self.httpd.daemon_threads = True
-        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
-
-    def endpoints(self):
-        return {"arxiv": self.url + "/arxiv", "openalex": self.url + "/openalex", "hal": self.url + "/hal",
-                "brave": self.url + "/brave"}
 
     def stop(self):
         self.httpd.shutdown()

@@ -1,4 +1,8 @@
-"""Sauvegardes automatiques et restauration (archives .zip dans le dossier backups/)."""
+"""Sauvegardes automatiques et restauration (archives .zip dans le dossier backups/).
+
+0.9.0 : plus de base de connaissances. Un éventuel knowledge.db d'une ancienne version
+reste sur le disque, intact et inaccessible : il est copié tel quel dans l'archive s'il
+existe, mais la restauration ne le touche jamais (ni effacé, ni remplacé)."""
 import json
 import os
 import re
@@ -7,14 +11,14 @@ import time
 import zipfile
 from pathlib import Path
 
-from .config import DEFAULTS, _merge
+from .config import DEFAULTS, OBSOLETE_SETTINGS, _merge
 
 NAME_RE = re.compile(r"^jarvis-\d{8}-\d{6}(-[a-z]+)?\.zip$")
 
 
 class Backups:
-    def __init__(self, home: Path, store, settings, keys, kb=None):
-        self.home, self.store, self.settings, self.keys, self.kb = home, store, settings, keys, kb
+    def __init__(self, home: Path, store, settings, keys):
+        self.home, self.store, self.settings, self.keys = home, store, settings, keys
         self.dir = home / "backups"
         self.dir.mkdir(parents=True, exist_ok=True)
 
@@ -27,14 +31,14 @@ class Backups:
 
     def create(self, tag="manuel"):
         name = f"jarvis-{time.strftime('%Y%m%d-%H%M%S')}-{tag}.zip"
-        tmp_db, tmp_kb = self.dir / "_snapshot.db", self.dir / "_snapshot_kb.db"
+        tmp_db = self.dir / "_snapshot.db"
         try:
             self.store.snapshot(tmp_db)
             with zipfile.ZipFile(self.dir / name, "w", zipfile.ZIP_DEFLATED) as z:
                 z.write(tmp_db, "jarvis.db")
-                if self.kb:
-                    self.kb.snapshot(tmp_kb)
-                    z.write(tmp_kb, "knowledge.db")
+                for legacy in ("knowledge.db", "knowledge.db-wal", "knowledge.db-shm"):
+                    if (self.home / legacy).is_file():   # ancienne base, copiée telle quelle, jamais ouverte
+                        z.write(self.home / legacy, legacy)
                 for f in ("settings.json", "keys.json"):
                     if (self.home / f).exists():
                         z.write(self.home / f, f)
@@ -42,7 +46,6 @@ class Backups:
                 self._add_milo_projects(z)
         finally:
             tmp_db.unlink(missing_ok=True)
-            tmp_kb.unlink(missing_ok=True)
         self._prune()
         return name
 
@@ -113,16 +116,7 @@ class Backups:
                 raise ValueError("Archive invalide : base de données absente")
             safety = self.create("avantrestauration")
             self.store.close()
-            if self.kb and "knowledge.db" in z.namelist():
-                self.kb.close()
-                try:
-                    for suffix in ("-wal", "-shm"):
-                        Path(str(self.kb.path) + suffix).unlink(missing_ok=True)
-                    tmpk = self.kb.path.with_suffix(".restore")
-                    tmpk.write_bytes(z.read("knowledge.db"))
-                    os.replace(tmpk, self.kb.path)
-                finally:
-                    self.kb.reopen()
+            # knowledge.db éventuel : jamais touché par la restauration (voir en-tête du module)
             try:
                 for suffix in ("-wal", "-shm"):
                     Path(str(self.store.path) + suffix).unlink(missing_ok=True)
@@ -156,6 +150,8 @@ class Backups:
                         shutil.rmtree(staging, ignore_errors=True)
                 if "settings.json" in z.namelist():
                     self.settings.data = _merge(DEFAULTS, json.loads(z.read("settings.json").decode("utf-8")))
+                    for obsolete in OBSOLETE_SETTINGS:
+                        self.settings.data.pop(obsolete, None)
                     self.settings.save()
             finally:
                 self.store.reopen()

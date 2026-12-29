@@ -707,25 +707,3 @@ class Store:
                 "db_bytes": self.path.stat().st_size if self.path.exists() else 0,
             }
 
-
-def chunk_text(text: str, size=900):
-    """Découpe un document importé en passages (par paragraphes)."""
-    paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
-    chunks, cur = [], ""
-    for p in paras:
-        while len(p) > size:
-            cut = p.rfind(" ", 0, size)
-            cut = cut if cut > size // 2 else size
-            if cur:
-                chunks.append(cur)
-                cur = ""
-            chunks.append(p[:cut])
-            p = p[cut:].strip()
-        if len(cur) + len(p) + 2 > size and cur:
-            chunks.append(cur)
-            cur = p
-        else:
-            cur = f"{cur}\n\n{p}" if cur else p
-    if cur:
-        chunks.append(cur)
-    return chunks
