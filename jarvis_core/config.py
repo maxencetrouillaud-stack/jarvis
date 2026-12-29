@@ -33,6 +33,9 @@ DEFAULTS = {
     "personality": DEFAULT_PERSONALITY,
     "default_model": "",          # "fournisseur:modèle"
     "model_picker_providers": ["ollama", "gemini"],  # fournisseurs affichés dans les listes de choix manuel ([] = tous ; les autres restent utilisables par Milo en coulisses)
+    # Modèles précis affichés pour un fournisseur du sélecteur (les autres versions restent en coulisses).
+    # Gemini : un seul modèle en secours, Helium (identifiant API gemini-helium, alias gemini-4-helium).
+    "model_picker_only_models": {"gemini": ["gemini-helium", "gemini-4-helium"]},
     "auto_route": False,        # ancien routage automatique Milo : désactivé (voir milo_legacy_auto_route)
     "routes": {"code": "", "reasoning": "", "creative": "", "quick": "", "general": ""},
     "utility_model": "",          # modèle (idéalement rapide) pour mémoire / plans / vérification
@@ -144,6 +147,10 @@ class Settings:
                 self.data = _merge(DEFAULTS, json.loads(path.read_text(encoding="utf-8")))
             except (ValueError, OSError):
                 path.rename(path.with_suffix(".corrupt.json"))
+        # Migration douce du renommage : l'ancien nom par défaut devient Milo,
+        # sans écraser un nom personnalisé choisi par l'utilisateur.
+        if self.data.get("assistant_name") == "Jarvis":
+            self.data["assistant_name"] = "Milo"
         self.save()
 
     def get(self, key, default=None):

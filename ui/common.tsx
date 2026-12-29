@@ -103,9 +103,15 @@ export function ModelSelect(props: {
   providers: Provider[]; value: string; onChange: (v: string) => void;
   emptyLabel?: string; className?: string; id?: string;
   only?: string[];  // fournisseurs affichés (vide/absent = tous) ; filtre d'affichage seulement
+  onlyModels?: Record<string, string[]>;  // modèles précis affichés par fournisseur (ex. Gemini : Helium seul)
 }) {
   const all = props.providers.filter((p) => p.models.length);
-  const groups = props.only?.length ? all.filter((p) => props.only!.includes(p.id)) : all;
+  const groups = (props.only?.length ? all.filter((p) => props.only!.includes(p.id)) : all)
+    .map((p) => {
+      const allowed = props.only?.length ? props.onlyModels?.[p.id] : undefined;
+      return allowed?.length ? { ...p, models: allowed.filter((m) => p.models.includes(m)) } : p;
+    })
+    .filter((p) => p.models.length);
   const known = groups.some((p) => p.models.some((m) => `${p.id}:${m}` === props.value));
   const masked = !known && all.some((p) => p.models.some((m) => `${p.id}:${m}` === props.value));
   return (

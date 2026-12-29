@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fakes import Fake  # noqa: E402
 from jarvis_core import memory as mem  # noqa: E402
 from jarvis_core.brain import classify  # noqa: E402
-from jarvis_core.config import DEFAULTS  # noqa: E402
+from jarvis_core.config import DEFAULTS, Settings  # noqa: E402
 from jarvis_core.keystore import ENV_NAMES  # noqa: E402
 from jarvis_core.providers import REGISTRY, ProviderError  # noqa: E402
 from jarvis_core.server import App, serve  # noqa: E402
@@ -451,11 +451,28 @@ class Server(Base):
 
     def test_ui_token_header_matches_server(self):
         # régression 0.8.0 : ui/api.ts envoyait X-Jarvis-Token alors que le serveur attendait X-Milo-Token
+        # régression 0.8.1 : un remplacement global avait cassé le sélecteur meta[name="jarvis-token"]
         root = Path(__file__).resolve().parent.parent
         for rel in ("ui/api.ts", "ui/studio.tsx", "ui/browser.tsx", "web/app.js"):
             src = (root / rel).read_text(encoding="utf-8")
             self.assertIn("X-Milo-Token", src, rel)
             self.assertNotIn("X-Jarvis-Token", src, rel)
+        index = (root / "web/index.html").read_text(encoding="utf-8")
+        self.assertIn('<meta name="jarvis-token" content="__JARVIS_TOKEN__">', index)
+        for rel in ("ui/api.ts", "web/app.js"):
+            src = (root / rel).read_text(encoding="utf-8")
+            self.assertIn('meta[name="jarvis-token"]', src, rel)
+            self.assertNotIn("Milo-token", src, rel)
+        server = (root / "jarvis_core/server.py").read_text(encoding="utf-8")
+        self.assertIn('.replace("__JARVIS_TOKEN__", app.token)', server)
+
+    def test_assistant_name_migration(self):
+        # Ancien nom par défaut enregistré -> Milo ; nom personnalisé préservé.
+        p = Path(self.tmp) / "settings.json"
+        p.write_text(json.dumps({"assistant_name": "Jarvis"}), encoding="utf-8")
+        self.assertEqual(Settings(p).get("assistant_name"), "Milo")
+        p.write_text(json.dumps({"assistant_name": "Capitaine"}), encoding="utf-8")
+        self.assertEqual(Settings(p).get("assistant_name"), "Capitaine")
         self.assertEqual(self.call("GET", "/api/state", headers={"Host": "evil.example"})[0], 403)
         self.assertEqual(self.call("GET", "/api/state", headers={"Origin": "https://evil.example"})[0], 403)
         self.assertEqual(self.call("GET", "/../jarvis_core/server.py", token=False)[0], 404)
