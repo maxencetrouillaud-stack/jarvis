@@ -92,12 +92,33 @@ class UpdaterTests(unittest.TestCase):
 
     def test_version_compare_and_paths(self):
         self.assertGreater(vtuple("0.10.0"), vtuple("0.9.3"))
+        # 1.9.3 : Milo passe de la 0.9.3 à la 1.9.3 (choix de Maxence), puis
+        # 1.9.4, 1.9.5… La comparaison numérique doit voir 1.9.3 comme plus
+        # récente que toute la série 0.9.x installée.
+        self.assertGreater(vtuple("1.9.3"), vtuple("0.9.3"))
+        self.assertGreater(vtuple("1.9.3"), vtuple("0.9.9"))
+        self.assertGreater(vtuple("1.9.4"), vtuple("1.9.3"))
+        self.assertGreaterEqual(vtuple(__version__), vtuple("1.9.3"))
         self.assertEqual(safe_path("jarvis_core/x.py"), "jarvis_core/x.py")
         for bad in ("../x.py", "/etc/passwd", "C:/Windows/x.py", "jarvis_core/../../x.py", "autre/x.py", "x.exe"):
             with self.assertRaises(UpdateError):
                 safe_path(bad)
         self.settings.update({"update_repo": "pas un dépôt"})
         self.assertIn("invalide", Updater(self.settings, self.app, self.pub.raw).check()["error"])
+
+    def test_update_from_0_9_3_to_1_9_3_is_offered(self):
+        # Une copie installée en 0.9.3 doit se voir proposer la 1.9.3.
+        import jarvis_core.updater as upd
+        old = upd.__version__
+        upd.__version__ = "0.9.3"
+        try:
+            up = Updater(self.settings, self.app, self.pub.raw)
+            self.pub.publish(tree(self.tmp / "v193", V2), "1.9.3", "Milo passe en 1.9.3")
+            info = up.check()
+            self.assertEqual(info["current"], "0.9.3")
+            self.assertEqual((info["available"], info["error"]), ("1.9.3", ""))
+        finally:
+            upd.__version__ = old
 
     def test_nothing_published_is_reported_plainly(self):
         info = self.up.check()

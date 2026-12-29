@@ -29,6 +29,12 @@ sa version au `manifest.json` publié sur `main` et ne télécharge que les
 fichiers modifiés, empreintes vérifiées. Si Milo dit « à jour » juste après
 une publication, attendez quelques minutes (délai GitHub) et réessayez.
 
+**Numérotation** : Milo passe de la 0.9.3 à la **1.9.3** (choix de Maxence).
+Rien d'autre ne change dans cette version : c'est la même application, avec
+un numéro en 1.x. Les versions suivantes continueront sur la même suite :
+1.9.4, 1.9.5, etc. Une copie installée en 0.9.x voit bien la 1.9.3 comme
+une mise à jour (comparaison numérique : 1.9.3 > 0.9.3).
+
 **Pour publier une version** (à ne jamais oublier, sinon les copies
 installées concluent « à jour » et ne voient rien) :
 
