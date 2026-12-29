@@ -80,6 +80,7 @@ DEFAULTS = {
     "milo_routing": {},            # répartition manuelle par type de tâche (optionnel), ex. {"code": ["qwen", "anthropic"]}
     "milo_strengths": {},          # fiches points forts/faiblesses modifiées par l'utilisateur (notes 0-10 par type de tâche, voir milo.py)
     "milo_ai_pages": [],           # pages IA ajoutées par l'utilisateur (nom + adresse https ; aucun mot de passe, jamais)
+    "milo_ai_accounts": [],        # comptes par IA (principal/secondaire…), chacun relié à un profil Edge ; choix manuel, aucune bascule cachée
     "milo_agents": [],             # agents planifiés de Milo (nom, horaire, action préparée, journal)
     "milo_prices": {},             # niveaux/prix approximatifs par fournisseur (voir milo.py)
     "milo_budget_project_usd": 5.0,     # plafond par projet (0 = pas de plafond)

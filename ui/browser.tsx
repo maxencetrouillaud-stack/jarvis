@@ -32,6 +32,7 @@ export function BrowserView({ toast, active, openUrl, openSide, askJarvis, goSet
   const [side, setSide] = useState<"" | "historique" | "favoris" | "telechargements" | "pagesia">("");
   const [aiPages, setAiPages] = useState<any>(null);
   const [newPage, setNewPage] = useState({ label: "", url: "" });
+  const [newAccount, setNewAccount] = useState({ provider: "anthropic", label: "Claude secondaire", profile_id: "" });
   const [edgeToken, setEdgeToken] = useState("");
   const [history, setHistory] = useState<any[]>([]);
   const [downloads, setDownloads] = useState<Resource[]>([]);
@@ -294,6 +295,72 @@ export function BrowserView({ toast, active, openUrl, openSide, askJarvis, goSet
               </span>
               {edgeToken && <label>Jeton d'appairage Edge (affiché une seule fois, à coller dans l'extension)
                 <input className="input" readOnly value={edgeToken} onFocus={(e) => e.target.select()} /></label>}
+              <h4>Comptes par IA (principal / secondaire)</h4>
+              <p className="muted small">Plus de tokens sur ton compte principal ? Ajoute un deuxième compte
+                pour la même IA, par exemple « Claude secondaire ». Milo répartit selon les points forts,
+                et le compte reste ton choix en un clic sur la tâche : aucune bascule automatique cachée.</p>
+              <ol className="muted small">
+                <li>Dans Edge, clique l'<b>icône profil</b> en haut, puis <b>Ajouter un profil</b>. Donne-lui un nom clair.</li>
+                <li>Dans ce nouveau profil, connecte-toi à ton <b>compte secondaire</b> (ex. Claude gratuit).</li>
+                <li>Toujours dans ce profil, installe l'extension Milo : <b>edge://extensions</b> → Mode développeur → Charger l'extension décompressée → dossier web\extension.</li>
+                <li>Clique l'icône Milo de ce profil, écris le nom du profil (ex. « Claude secondaire »), colle le <b>même jeton d'appairage</b>, puis Enregistrer et tester.</li>
+                <li>Reviens ici, ajoute le compte ci-dessous et relie-le à ce profil Edge. Sur une tâche Claude, tu verras deux boutons : « Claude principal » et « Claude secondaire ».</li>
+              </ol>
+              {(aiPages?.accounts || []).map((acc: any) => (
+                <div key={acc.id} className="bitem">
+                  <b>{acc.label}</b><i>{acc.state_label}</i>
+                  <span className="row small">
+                    <label>Profil Edge
+                      <select className="select" value={acc.profile_id || ""}
+                        aria-label={`Profil Edge de ${acc.label}`}
+                        onChange={async (e) => {
+                          try { setAiPages(await api("POST", `/api/milo/ai-accounts/${acc.id}`, { profile_id: e.target.value })); toast("Compte relié à ce profil Edge."); }
+                          catch (err: any) { toast(err.message, "error"); }
+                        }}>
+                        <option value="">{acc.is_default ? "Profil Edge habituel" : "Pas encore relié"}</option>
+                        {(aiPages?.edge?.profiles || []).map((prof: any) => (
+                          <option key={prof.id} value={prof.id}>
+                            {prof.label}{prof.connected ? " (connecté)" : " (fermé)"}</option>))}
+                      </select></label>
+                    <button className="btn" onClick={async () => {
+                      const label = window.prompt("Nom de ce compte", acc.label);
+                      if (!label || label === acc.label) return;
+                      try { setAiPages(await api("POST", `/api/milo/ai-accounts/${acc.id}`, { label })); toast("Compte renommé."); }
+                      catch (err: any) { toast(err.message, "error"); }
+                    }}>Renommer</button>
+                    {!acc.is_default && <button className="btn" onClick={async () => {
+                      if (!window.confirm(`Supprimer le compte « ${acc.label} » de Milo ? Ton compte Edge n'est pas touché.`)) return;
+                      try { setAiPages(await api("DELETE", `/api/milo/ai-accounts/${acc.id}`)); toast("Compte supprimé de Milo."); }
+                      catch (err: any) { toast(err.message, "error"); }
+                    }}>Supprimer</button>}
+                  </span>
+                </div>))}
+              <h4>Ajouter un deuxième compte</h4>
+              <label>IA
+                <select className="select" value={newAccount.provider}
+                  onChange={(e) => setNewAccount({ ...newAccount, provider: e.target.value,
+                    label: ({ anthropic: "Claude secondaire", openai: "ChatGPT secondaire",
+                              gemini: "Gemini secondaire", qwen: "Qwen secondaire" } as any)[e.target.value] || newAccount.label })}>
+                  <option value="anthropic">Claude</option>
+                  <option value="openai">ChatGPT</option>
+                  <option value="gemini">Gemini</option>
+                  <option value="qwen">Qwen</option>
+                </select></label>
+              <label>Nom du compte<input className="input" value={newAccount.label}
+                placeholder="Ex. Claude secondaire"
+                onChange={(e) => setNewAccount({ ...newAccount, label: e.target.value })} /></label>
+              <label>Profil Edge de ce compte
+                <select className="select" value={newAccount.profile_id}
+                  onChange={(e) => setNewAccount({ ...newAccount, profile_id: e.target.value })}>
+                  <option value="">Pas encore relié (à relier après)</option>
+                  {(aiPages?.edge?.profiles || []).map((prof: any) => (
+                    <option key={prof.id} value={prof.id}>
+                      {prof.label}{prof.connected ? " (connecté)" : " (fermé)"}</option>))}
+                </select></label>
+              <button className="btn primary" disabled={!newAccount.label.trim()} onClick={async () => {
+                try { setAiPages(await api("POST", "/api/milo/ai-accounts", newAccount)); toast("Compte ajouté : sur une tâche, tu pourras choisir ce compte en un clic."); }
+                catch (e: any) { toast(e.message, "error"); }
+              }}>Ajouter ce compte</button>
               {(aiPages?.pages || []).map((pg: any) => (
                 <div key={pg.id} className="bitem" title={pg.url}>
                   <b>{pg.label}</b><i>{pg.url.replace(/^https:\/\//, "")}</i>

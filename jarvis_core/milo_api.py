@@ -79,6 +79,28 @@ def handle(app, method, path, q, body):
             return milo.add_ai_page(str(b.get("label") or ""), str(b.get("url") or ""))
         except ValueError as e:
             raise Bad(400, str(e)) from None
+    # Comptes par IA (1.9.6) : principal + secondaire…, chacun relié à un
+    # profil Edge. Choix manuel de Maxence, aucune bascule automatique.
+    if path == "/api/milo/ai-accounts" and method == "POST":
+        b = body() or {}
+        try:
+            return milo.add_ai_account(str(b.get("provider") or ""),
+                                       str(b.get("label") or ""),
+                                       str(b.get("profile_id") or ""))
+        except ValueError as e:
+            raise Bad(400, str(e)) from None
+    m = re.match(r"^/api/milo/ai-accounts/([\w-]+)$", path)
+    if m and method in ("POST", "DELETE"):
+        b = body() or {}
+        try:
+            if method == "DELETE":
+                return milo.delete_ai_account(m.group(1))
+            return milo.update_ai_account(
+                m.group(1),
+                label=(str(b["label"]) if "label" in b else None),
+                profile_id=(str(b["profile_id"]) if "profile_id" in b else None))
+        except ValueError as e:
+            raise Bad(400, str(e)) from None
     # Connecteur Edge (1.9.4) : état + jeton d'appairage (affichage unique).
     if path == "/api/milo/edge/status" and method == "GET":
         return milo.edge_status()
@@ -115,9 +137,9 @@ def handle(app, method, path, q, body):
             elif action == "fetch":
                 return milo.prepare_task(pid, task_id, fetch=True)
             elif action == "edge-send":
-                return milo.edge_send_task(pid, task_id)
+                return milo.edge_send_task(pid, task_id, str(b.get("account_id") or ""))
             elif action == "edge-fetch":
-                out = milo.edge_fetch_task(pid, task_id)
+                out = milo.edge_fetch_task(pid, task_id, str(b.get("account_id") or ""))
                 project = out["project"]
                 done = {t["id"] for t in project["tasks"] if t["status"].startswith("terminée")}
                 if any(t.get("channel") != "page" and t["status"] in ("à faire", "échec")
@@ -220,7 +242,8 @@ def handle_edge(app, method, path, q, body, presented_token):
             wait = float((q.get("wait") or ["20"])[0])
         except (TypeError, ValueError):
             wait = 20
-        command = milo.edge_poll(wait)
+        command = milo.edge_poll(wait, str((q.get("profile") or [""])[0]),
+                                 str((q.get("label") or [""])[0]))
         return {"ok": True, "app": "milo", "command": command}
     if path == "/api/edge/result" and method == "POST":
         b = body() or {}

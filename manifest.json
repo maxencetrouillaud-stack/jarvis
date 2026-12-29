@@ -1,7 +1,7 @@
 {
  "app": "jarvis",
- "version": "1.9.5",
- "notes": "Milo 1.9.5 : Edge connecté, Claude/ChatGPT/Gemini/Qwen via leurs pages selon leurs points forts, coût API 0",
+ "version": "1.9.6",
+ "notes": "Milo 1.9.6 : deuxième compte par IA (ex. Claude secondaire gratuit) dans un profil Edge séparé, choix manuel en un clic sur la tâche, aucune bascule automatique.",
  "published": "2026-12-29",
  "files": {
   "Installer Jarvis.bat": {
@@ -13,8 +13,8 @@
    "size": 426
   },
   "README.md": {
-   "sha256": "87971885c82e1295342b8ae706d827cfd1966a95714caf5cb1a7a34628488499",
-   "size": 16859
+   "sha256": "4964b590054181e83183ba15e0162cb6061dbdb5d5728b378484dfc7314efac0",
+   "size": 18402
   },
   "install.ps1": {
    "sha256": "0b6372d629e8c0604269d3b0a7d7fd02fc5d3aef45e1660dfda4ba82ed5a29cc",
@@ -29,7 +29,7 @@
    "size": 27304
   },
   "jarvis_core/__init__.py": {
-   "sha256": "110395df637ffa58196ed571fd9a8aa2ca1f3a23391d397c0acf556e0da7a147",
+   "sha256": "241812b8364b7b2f8ddbaf001ff7a8b7c2d6553528733c629f9e5b4d295b8d63",
    "size": 102
   },
   "jarvis_core/__main__.py": {
@@ -57,8 +57,8 @@
    "size": 181915
   },
   "jarvis_core/config.py": {
-   "sha256": "f164584d86dc476fb638a0fa7acbd86a74d5fb2e9dfd76c17956e2d3cb6a5833",
-   "size": 10072
+   "sha256": "af8d34289220b4788e746ccb9c1994b591e5884bc4040802c3a2aa0423941efb",
+   "size": 10222
   },
   "jarvis_core/extract.py": {
    "sha256": "7ac46c5bd0c96ffb14413a956bc0ad3facbde780c96c4712162c504804f02a07",
@@ -81,12 +81,12 @@
    "size": 35615
   },
   "jarvis_core/milo.py": {
-   "sha256": "4f90beeefdaf93121c649c4d0f6cc5f861842e43ac0de48a3595e45d01084b10",
-   "size": 143638
+   "sha256": "347040e63767187d57d9861cc9b67a041d1ff864420edc8816da15af950ac02c",
+   "size": 157927
   },
   "jarvis_core/milo_api.py": {
-   "sha256": "476f31b41c9c13eb0c45a089c463b0fc6bd95d0aec12fcc596f69e8740f2d64d",
-   "size": 11568
+   "sha256": "e89a20bf257c5e003ae8f42658d8d6fe8951a71d272177046b684a3aef830a0b",
+   "size": 12798
   },
   "jarvis_core/providers.py": {
    "sha256": "d4ce314c2b1a311f59ce63271c0cbe3e6877d525b82350b74a4b4ec86020ee34",
@@ -117,7 +117,7 @@
    "size": 24887
   },
   "package.json": {
-   "sha256": "5ecc07ccdf649b3a5208f6e852159d742f8edee212e21e9148c81bec22981ac6",
+   "sha256": "1f116d04c99c439582b431bca1d068a96410434a5cbf73f449848b985864eeb0",
    "size": 633
   },
   "run.py": {
@@ -145,8 +145,8 @@
    "size": 30547
   },
   "tests/test_milo.py": {
-   "sha256": "089072049303df60ad4a733f0c1ecd5af880f2fa68a0fec2e6a7fb6df66d9dda",
-   "size": 75881
+   "sha256": "aca10e19a0965997df954f15cc71f3becbd9c6ba4859796a7f24b06cf6d614b4",
+   "size": 87323
   },
   "tests/test_studio.py": {
    "sha256": "0e040dbab04b015ccce849468519c1696482354405f2a82aaa7c1247ae61eddc",
@@ -169,8 +169,8 @@
    "size": 5359
   },
   "ui/browser.tsx": {
-   "sha256": "da2150727e9fc304336f6724d74b164121a438469801218b3efb6631027cdc3c",
-   "size": 26260
+   "sha256": "8720ef71cb6dba4fd6bed35d98bb760940854cd9fa459e51db6e918b2f06bb46",
+   "size": 31679
   },
   "ui/chat.tsx": {
    "sha256": "41937975d0281e71fe6a427584c6a1be4189b150c2c6b7e3bb64b518e57a4ca8",
@@ -185,8 +185,8 @@
    "size": 14447
   },
   "ui/milo.tsx": {
-   "sha256": "b94cc8045cdfb404c5402fe732367b095fa330b95577f31d49549b5bde4b6ac1",
-   "size": 33703
+   "sha256": "4adeebc85051d6c7d961aa485a2815e79b718f54729e87689d3cde6ef22e25d7",
+   "size": 34614
   },
   "ui/panels.tsx": {
    "sha256": "c17985deb94c5e122a2b9acef6d79df23f762ede9c9e33b7ac2a291e17842927",
@@ -213,28 +213,28 @@
    "size": 46561
   },
   "web/app.js": {
-   "sha256": "d9970033539afb86d06c410d0eb32dc91964b12672fe1e48c17fb21ed1a6655e",
-   "size": 448987
+   "sha256": "1df1ac264070e93e2ed5eb9794b035ce5efb7fa91942aeb3e1227ca2ea181f8a",
+   "size": 454003
   },
   "web/extension/background.js": {
-   "sha256": "f6c86f342463edb2e8aee4b80328b472fdd26e228523516dd2289516e20d902f",
-   "size": 6107
+   "sha256": "17996f59673b70049d5fde08f095487f1ba35e9b409a995bc6aa4694e563ff20",
+   "size": 7226
   },
   "web/extension/content.js": {
    "sha256": "98f0256238028d07151d13822b848ca030e665310cfa834846c15ae68320a53c",
    "size": 6801
   },
   "web/extension/manifest.json": {
-   "sha256": "864b914bc80ebd755707cb2f60bba83a1783f12a0c584dbad81393b729b4194c",
-   "size": 1162
+   "sha256": "c1f33e8637381ca1329c00ad94a44466a03a1977d4fd7d777614f3ddf727b40c",
+   "size": 1236
   },
   "web/extension/popup.html": {
-   "sha256": "9b4ecf484055205721b501f3c10eab24266e741c2de88582620ee6727bc10877",
-   "size": 1342
+   "sha256": "79723388ed20bfb9f60b7415afd2a3ba71721ab874256a5f7974d7326784325a",
+   "size": 1932
   },
   "web/extension/popup.js": {
-   "sha256": "3a21f22fc9417d7469470d02f720bcccf9695ee88538eff19b0a20972574b35e",
-   "size": 989
+   "sha256": "a122a8f25619abee95f6ec4351744f722972c842de6d44aaf005b633bb60a1ae",
+   "size": 1183
   },
   "web/icon.svg": {
    "sha256": "565f170402e6bd608cfa9fb9712e7df88d8cb2163ede94e957d25a5c176e0c7d",
@@ -245,5 +245,5 @@
    "size": 387
   }
  },
- "ref": "4a60e3278c8fa7fa4c4bc6a0d6b792f8867e5504"
+ "ref": "6558d27ff885753cf92da5f44bc6869bf2b01fe2"
 }
