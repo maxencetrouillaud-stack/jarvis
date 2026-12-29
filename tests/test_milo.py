@@ -1258,7 +1258,7 @@ class MiloEdgeConnectorTest(unittest.TestCase):
         self.assertIn("X-Milo-Edge-Token", background)
         # Livrée par la mise à jour depuis 1.9.3 (web/ est déjà autorisé).
         from jarvis_core.updater import build_manifest, safe_path
-        m = build_manifest(root, "1.9.5")
+        m = build_manifest(root, "1.9.6")
         self.assertIn("web/extension/manifest.json", m["files"])
         self.assertEqual(safe_path("web/extension/background.js"), "web/extension/background.js")
         # UI : état, notice d'installation, boutons par tâche.
@@ -1420,3 +1420,208 @@ class MiloEdgeRouting195Test(unittest.TestCase):
         self.assertIn("a été fermé dans Edge", background)
         content = (root / "web/extension/content.js").read_text(encoding="utf-8")
         self.assertNotIn(".click()", content)  # jamais d'envoi automatique
+
+
+class MiloSecondAccount196Test(unittest.TestCase):
+    """1.9.6 : deuxième compte par IA, choix manuel en un clic.
+
+    Claude principal (plus de tokens) et Claude secondaire gratuit vivent
+    dans deux profils Edge distincts. La répartition choisit l'IA ; le
+    compte reste le clic de Maxence. Aucune bascule automatique cachée,
+    une commande adressée au secondaire n'est jamais prise par le principal.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name)
+        self.settings = Settings(home / "settings.json")  # mode gratuit
+        self.keys = SecretStore(home / "keys.json")
+        self.brain = FakeBrain(FREE_MODELS)
+        self.milo = Milo(self.settings, self.keys, self.brain, home)
+        self.milo.edge_token(create=True)
+        # Deux profils Edge se signalent : principal + secondaire.
+        self.milo.edge_poll(0, "profil-principal", "Profil principal")
+        self.milo.edge_poll(0, "profil-secondaire", "Claude secondaire")
+        project = self.milo.create("Crée une application de suivi")
+        self.pid = project["id"]
+        self.review = [t for t in project["tasks"] if t["type"] == "review"][0]
+        self.assertEqual((self.review["provider"], self.review["channel"]),
+                         ("anthropic", "page"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _add_secondary(self):
+        view = self.milo.add_ai_account("anthropic", "Claude secondaire",
+                                        "profil-secondaire")
+        accounts = [a for a in view["accounts"] if a["provider"] == "anthropic"]
+        self.assertEqual([a["label"] for a in accounts],
+                         ["Claude principal", "Claude secondaire"])
+        return accounts
+
+    def test_accounts_default_add_rename_delete(self):
+        accounts = self.milo.ai_accounts()
+        labels = [a["label"] for a in accounts]
+        for expected in ("Claude principal", "ChatGPT principal",
+                         "Gemini principal", "Qwen principal"):
+            self.assertIn(expected, labels)
+        principal, secondary = self._add_secondary()
+        self.assertTrue(principal["is_default"])
+        self.assertTrue(secondary["connected"])
+        self.assertIn("Claude secondaire", secondary["state_label"])
+        # Doublon refusé, principal renommable mais pas supprimable.
+        with self.assertRaisesRegex(ValueError, "existe déjà"):
+            self.milo.add_ai_account("anthropic", "Claude secondaire")
+        with self.assertRaisesRegex(ValueError, "principal reste"):
+            self.milo.delete_ai_account(principal["id"])
+        view = self.milo.update_ai_account(secondary["id"], label="Claude gratuit")
+        self.assertIn("Claude gratuit", [a["label"] for a in view["accounts"]])
+        view = self.milo.delete_ai_account(secondary["id"])
+        self.assertNotIn("Claude gratuit", [a["label"] for a in view["accounts"]])
+        # Profils Edge visibles avec leur état, par compte.
+        profiles = {p["id"]: p for p in self.milo.edge_status()["profiles"]}
+        self.assertTrue(profiles["profil-principal"]["connected"])
+        self.assertEqual(profiles["profil-secondaire"]["label"], "Claude secondaire")
+
+    def test_secondary_command_never_taken_by_principal(self):
+        _principal, secondary = self._add_secondary()
+        seen = {}
+
+        def principal_ext():
+            # Le profil principal interroge : il ne doit RIEN recevoir.
+            seen["principal"] = self.milo.edge_poll(1, "profil-principal",
+                                                    "Profil principal")
+
+        def secondary_ext():
+            command = self.milo.edge_poll(5, "profil-secondaire", "Claude secondaire")
+            seen["command"] = command
+            self.milo.edge_result(command["id"], {
+                "ok": True, "tab_url": "https://claude.ai/chat/secondaire",
+                "tab_id": 7, "profile_id": "profil-secondaire",
+                "profile_label": "Claude secondaire", "message": "rempli"})
+
+        t1 = threading.Thread(target=principal_ext, daemon=True); t1.start()
+        t2 = threading.Thread(target=secondary_ext, daemon=True); t2.start()
+        out = self.milo.edge_send_task(self.pid, self.review["id"], secondary["id"])
+        t1.join(5); t2.join(5)
+        self.assertIsNone(seen["principal"])  # pas volée par le principal
+        self.assertEqual(seen["command"]["target_profile_id"], "profil-secondaire")
+        self.assertEqual(seen["command"]["account_label"], "Claude secondaire")
+        self.assertIn("Claude secondaire", out["message"])
+        task = [t for t in self.milo.get(self.pid)["tasks"]
+                if t["id"] == self.review["id"]][0]
+        self.assertEqual(task["account_label"], "Claude secondaire")
+        self.assertEqual(task["edge_profile_id"], "profil-secondaire")
+        self.assertEqual(task["manual_status"],
+                         "en attente de ton clic Envoyer dans Edge")
+        # Aucune API Claude appelée, aucun envoi automatique.
+        self.assertFalse(any(c.startswith("anthropic:") for c in self.brain.calls))
+
+    def test_fetch_reads_same_profile_and_account(self):
+        _principal, secondary = self._add_secondary()
+
+        def ext(replies):
+            def run():
+                for reply in replies:
+                    command = self.milo.edge_poll(5, "profil-secondaire",
+                                                  "Claude secondaire")
+                    assert command
+                    self.milo.edge_result(command["id"], reply(command))
+            t = threading.Thread(target=run, daemon=True); t.start(); return t
+
+        t = ext([
+            lambda c: {"ok": True, "tab_url": "https://claude.ai/chat/sec",
+                       "tab_id": 9, "profile_id": "profil-secondaire",
+                       "profile_label": "Claude secondaire", "message": "rempli"},
+            lambda c: {"ok": True, "tab_url": "https://claude.ai/chat/sec",
+                       "tab_id": 9, "profile_id": "profil-secondaire",
+                       "result": "Revue du compte secondaire : tout est cohérent, "
+                                 "voici la version finale complète et vérifiée."},
+        ])
+        self.milo.edge_send_task(self.pid, self.review["id"], secondary["id"])
+        out = self.milo.edge_fetch_task(self.pid, self.review["id"])
+        t.join(5)
+        self.assertIn("Claude secondaire", out["message"])
+        task = [x for x in self.milo.get(self.pid)["tasks"]
+                if x["id"] == self.review["id"]][0]
+        self.assertEqual(task["status"], "terminée")
+        self.assertIn("secondaire", task["result"])
+
+    def test_unlinked_or_closed_profile_clear_errors(self):
+        view = self.milo.add_ai_account("anthropic", "Claude secondaire")
+        secondary = [a for a in view["accounts"]
+                     if a["label"] == "Claude secondaire"][0]
+        # Pas encore relié à un profil : erreur claire, aucun envoi deviné.
+        with self.assertRaisesRegex(ValueError, "pas encore relié à un profil Edge"):
+            self.milo.edge_send_task(self.pid, self.review["id"], secondary["id"])
+        # Relié à un profil jamais vu / fermé : erreur claire aussi.
+        self.milo.update_ai_account(secondary["id"], profile_id="profil-ferme")
+        with self.assertRaisesRegex(ValueError, "fermé ou extension absente"):
+            self.milo.edge_send_task(self.pid, self.review["id"], secondary["id"])
+        # Compte inconnu : refusé, jamais de repli silencieux sur un autre.
+        with self.assertRaisesRegex(ValueError, "n'existe plus"):
+            self.milo.edge_send_task(self.pid, self.review["id"], "compte-inconnu")
+
+    def test_routing_chooses_ai_account_stays_manual(self):
+        self._add_secondary()
+        plan = self.milo.plan("Crée une application avec architecture et revue critique")
+        review = [t for t in plan["tasks"] if t["type"] == "review"][0]
+        # L'IA est choisie par points forts ; le compte par défaut est le
+        # principal, le secondaire est proposé en choix, pas imposé.
+        self.assertEqual(review["account_label"], "Claude principal")
+        self.assertEqual([a["label"] for a in review["accounts"]],
+                         ["Claude principal", "Claude secondaire"])
+        self.assertEqual(plan["estimate_usd"], 0.0)
+
+    def test_accounts_api_routes_and_poll_profile(self):
+        class App:
+            settings = self.settings
+            milo = self.milo
+            remote_httpd = None
+            ws = None
+        view = milo_api.handle(App(), "POST", "/api/milo/ai-accounts", {},
+                               lambda: {"provider": "anthropic",
+                                        "label": "Claude secondaire",
+                                        "profile_id": "profil-secondaire"})
+        secondary = [a for a in view["accounts"]
+                     if a["label"] == "Claude secondaire"][0]
+        view = milo_api.handle(App(), "POST",
+                               f"/api/milo/ai-accounts/{secondary['id']}", {},
+                               lambda: {"label": "Claude gratuit"})
+        self.assertIn("Claude gratuit", [a["label"] for a in view["accounts"]])
+        view = milo_api.handle(App(), "DELETE",
+                               f"/api/milo/ai-accounts/{secondary['id']}", {},
+                               lambda: {})
+        self.assertNotIn("Claude gratuit", [a["label"] for a in view["accounts"]])
+        # Poll extension avec identité de profil (jeton requis, comme avant).
+        token = self.milo.edge_token()
+        out = milo_api.handle_edge(
+            App(), "GET", "/api/edge/poll",
+            {"wait": ["0"], "profile": ["profil-secondaire"],
+             "label": ["Claude secondaire"]}, lambda: {}, token)
+        self.assertTrue(out["ok"])
+        profiles = {p["id"]: p for p in self.milo.edge_status()["profiles"]}
+        self.assertTrue(profiles["profil-secondaire"]["connected"])
+
+    def test_ui_and_extension_196(self):
+        root = Path(__file__).resolve().parent.parent
+        browser_ui = (root / "ui/browser.tsx").read_text(encoding="utf-8")
+        for label in ("Comptes par IA", "Claude secondaire", "Ajouter un profil",
+                      "aucune bascule automatique", "Ajouter ce compte"):
+            self.assertIn(label, browser_ui)
+        milo_ui = (root / "ui/milo.tsx").read_text(encoding="utf-8")
+        self.assertIn("account_id: acc.id", milo_ui)  # un bouton par compte
+        self.assertIn("aucune bascule automatique", milo_ui)
+        self.assertIn("Copier le prompt", milo_ui)  # repli manuel toujours là
+        background = (root / "web/extension/background.js").read_text(encoding="utf-8")
+        self.assertIn("miloProfileId", background)
+        self.assertIn("profile=", background)
+        popup = (root / "web/extension/popup.html").read_text(encoding="utf-8")
+        self.assertIn("Nom de ce profil Edge", popup)
+        self.assertIn("Claude secondaire", popup)
+        content = (root / "web/extension/content.js").read_text(encoding="utf-8")
+        self.assertNotIn(".click()", content)  # jamais d'envoi automatique
+        manifest = json.loads((root / "web/extension/manifest.json")
+                              .read_text(encoding="utf-8"))
+        self.assertEqual(manifest["version"], "1.9.6")
+        self.assertNotIn("cookies", manifest["permissions"])

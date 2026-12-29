@@ -111,7 +111,7 @@ de collage : vous collez la réponse, la tâche passe terminée et l'assemblage
 se met à jour. Aucun envoi automatique dans vos comptes. En mode gratuit,
 les pages Claude/ChatGPT permettent d'utiliser vos comptes sans crédits API.
 
-### Connecteur Edge (1.9.4, répartition automatique en 1.9.5)
+### Connecteur Edge (1.9.4, répartition en 1.9.5, deuxième compte en 1.9.6)
 
 Si vos IA (Gemini, ChatGPT, Claude, Qwen) sont déjà connectées dans votre
 Microsoft Edge, l'extension **Milo — connecteur Edge** fait le pont, en
@@ -154,6 +154,32 @@ absente ou non appairée, Milo le dit en français simple et le copier/coller
 reste disponible. Limite honnête : les pages des IA changent parfois ; si un
 bouton ne trouve plus la zone de saisie ou la réponse, utilisez le
 copier/coller en attendant un correctif des sélecteurs.
+
+#### Deuxième compte pour une même IA (1.9.6)
+
+Plus de tokens sur votre compte principal ? Vous pouvez brancher un deuxième
+compte, par exemple un compte Claude gratuit secondaire, et choisir en un
+clic. La répartition choisit toujours l'IA selon ses points forts ; le compte
+reste votre choix manuel, sans aucune bascule automatique cachée. Chaque
+compte vit dans un profil Edge distinct :
+
+1. Dans Edge, cliquez l'icône profil en haut, puis **Ajouter un profil**.
+2. Dans ce nouveau profil, connectez-vous à votre compte secondaire.
+3. Toujours dans ce profil, installez l'extension Milo (`edge://extensions`
+   → Mode développeur → Charger l'extension décompressée → dossier
+   `web\extension`), cliquez son icône, écrivez le nom du profil
+   (ex. « Claude secondaire »), collez le même jeton d'appairage, puis
+   **Enregistrer et tester**.
+4. Dans Milo, Navigateur → Pages IA → « Comptes par IA » : ajoutez le compte
+   « Claude secondaire » et reliez-le à ce profil Edge. L'état de connexion
+   s'affiche par compte ; les noms sont modifiables.
+
+Ensuite, sur une tâche Claude en canal Page Edge, deux boutons apparaissent :
+**« Claude principal »** et **« Claude secondaire »**. Cliquez celui que vous
+voulez : Milo remplit le prompt dans le bon profil Edge, vous cliquez
+vous-même Envoyer, puis « Récupérer le résultat » relit le même profil et le
+même onglet. Si le profil est fermé ou pas encore relié, Milo le dit en
+français simple et le copier/coller reste disponible.
 
 ### Importer un projet commencé
 

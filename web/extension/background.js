@@ -15,9 +15,21 @@ const HOSTS = {
 let polling = false;
 
 async function config() {
-  const c = await chrome.storage.local.get(["miloToken", "miloBase"]);
+  const c = await chrome.storage.local.get(
+    ["miloToken", "miloBase", "miloProfileId", "miloProfileLabel"]);
+  // 1.9.6 : chaque profil Edge a son identité (id stable + nom choisi,
+  // ex. « Claude secondaire »). Milo adresse chaque commande au bon
+  // profil : le principal ne peut jamais prendre celle du secondaire.
+  let profileId = (c.miloProfileId || "").trim();
+  if (!profileId) {
+    profileId = (crypto.randomUUID ? crypto.randomUUID()
+      : "profil-" + Date.now() + "-" + Math.random().toString(16).slice(2));
+    await chrome.storage.local.set({ miloProfileId: profileId });
+  }
   return { token: (c.miloToken || "").trim(),
-           base: (c.miloBase || DEFAULT_BASE).replace(/\/+$/, "") };
+           base: (c.miloBase || DEFAULT_BASE).replace(/\/+$/, ""),
+           profileId,
+           profileLabel: (c.miloProfileLabel || "Profil principal").trim() || "Profil principal" };
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -116,12 +128,16 @@ async function pollLoop() {
       const { token } = await config();
       if (!token) { await sleep(5000); continue; }
       try {
-        const data = await miloFetch("/api/edge/poll?wait=20");
+        const cfg = await config();
+        const q = "?wait=20&profile=" + encodeURIComponent(cfg.profileId)
+          + "&label=" + encodeURIComponent(cfg.profileLabel);
+        const data = await miloFetch("/api/edge/poll" + q);
         if (data.command) {
           const out = await execute(data.command);
           await miloFetch("/api/edge/result", {
             method: "POST",
-            body: JSON.stringify({ command_id: data.command.id, ...out }),
+            body: JSON.stringify({ command_id: data.command.id,
+              profile_id: cfg.profileId, profile_label: cfg.profileLabel, ...out }),
           }).catch(() => {});
         }
       } catch {
@@ -140,8 +156,10 @@ chrome.alarms.onAlarm.addListener(() => { pollLoop(); });
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "milo-config-updated") { pollLoop(); sendResponse({ ok: true }); }
   if (msg?.type === "milo-test") {
-    miloFetch("/api/edge/poll?wait=0")
-      .then(() => sendResponse({ ok: true, message: "Connecté à Milo sur ce PC." }))
+    config().then((cfg) => miloFetch("/api/edge/poll?wait=0&profile="
+      + encodeURIComponent(cfg.profileId) + "&label=" + encodeURIComponent(cfg.profileLabel))
+      .then(() => sendResponse({ ok: true, message: "Connecté à Milo sur ce PC (profil « "
+        + cfg.profileLabel + " »). Dans Milo, Pages IA, relie ton compte à ce profil." })))
       .catch((e) => sendResponse({ ok: false, message: "Pas de connexion à Milo : " +
         (e?.message || e) + " — vérifiez que Milo est lancé et le jeton bien collé." }));
     return true;

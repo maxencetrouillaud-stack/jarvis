@@ -268,17 +268,28 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
           </select></span>)}
       {inProject && cur && t.channel === "page" && !String(t.status || "").startsWith("terminée") && (
         <div className="milo-manual">
-          <small className="muted">Page Edge {PROVIDER_LABELS[t.provider] || t.provider} · état : {t.manual_status || t.status}.
+          <small className="muted">Page Edge {t.account_label || PROVIDER_LABELS[t.provider] || t.provider} · état : {t.manual_status || t.status}.
             {t.manual_status === "en attente de ton clic Envoyer dans Edge"
               ? " Le prompt est rempli dans Edge : clique Envoyer dans la page de l'IA, attends la réponse, puis clique « Récupérer le résultat » ici."
               : t.manual_status === "clique Récupérer le résultat"
               ? " Quand la réponse est affichée dans Edge, clique « Récupérer le résultat » ici."
               : " Clique « Envoyer dans Edge » : Milo remplit le prompt, tu cliques Envoyer dans la page de l'IA."}
             {" "}Aucun envoi automatique, aucun mot de passe ni cookie pris.</small>
+          {(t.accounts || []).length > 1 && (
+            <small className="muted">Quel compte ? C'est ton choix, en un clic — aucune bascule automatique.
+              Si ton compte principal n'a plus de tokens, clique le compte secondaire : Milo remplit
+              le prompt dans son profil Edge, tu cliques Envoyer toi-même.</small>)}
           <span className="row small">
-            <button className="btn primary" onClick={() => taskAction(t, "edge-send")}>Envoyer dans Edge</button>
-            <button className="btn" onClick={() => taskAction(t, "edge-fetch")}>Récupérer le résultat</button>
+            {(t.accounts && t.accounts.length ? t.accounts : [{ id: "", label: "Envoyer dans Edge" }]).map((acc: any) => (
+              <button key={acc.id || "defaut"} className="btn primary"
+                title={acc.state_label || ""}
+                onClick={() => taskAction(t, "edge-send", { account_id: acc.id || "" })}>
+                {(t.accounts || []).length > 1 ? acc.label : "Envoyer dans Edge"}</button>))}
+            <button className="btn" onClick={() => taskAction(t, "edge-fetch", { account_id: t.account_id || "" })}>Récupérer le résultat</button>
           </span>
+          {(t.accounts || []).length > 1 && (
+            <small className="muted">{(t.accounts || []).map((acc: any) =>
+              `${acc.label} : ${acc.state_label || ""}`).join(" · ")}</small>)}
           <small className="muted">Connecteur Edge : « Envoyer dans Edge » remplit le prompt dans votre Edge déjà connecté (vous cliquez vous-même Envoyer dans la page de l'IA) ; « Récupérer le résultat » relit le même onglet. Sans l'extension, le copier/coller ci-dessous reste disponible, et Milo peut aussi basculer la tâche en API gratuite.</small>
           <span className="row small">
             <button className="btn" onClick={() => taskAction(t, "prepare")}>Préparer l'envoi</button>

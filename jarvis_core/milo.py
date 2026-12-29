@@ -462,6 +462,11 @@ class Milo:
         self._edge_results = {}
         self._edge_last_seen = 0.0
         self._edge_waiting = 0
+        # 1.9.6 : un profil Edge = une instance de l'extension (id + nom
+        # choisis dans la fenêtre de l'extension). Deux comptes de la même
+        # IA vivent dans deux profils Edge ; une commande adressée au
+        # secondaire ne peut jamais être prise par le principal.
+        self._edge_profiles = {}
         threading.Thread(target=self._scheduler_loop, daemon=True,
                          name="milo-agents").start()
 
@@ -582,7 +587,7 @@ class Milo:
             pages.append(page)
         for page in pages:
             page["prefer_system_browser"] = self._prefer_system_browser(page)
-        return {"pages": pages, "edge": self.edge_status(),
+        return {"pages": pages, "accounts": self.ai_accounts(), "edge": self.edge_status(),
                 "note": "Le plus simple : « Ouvrir dans mon navigateur » ouvre la page "
                         "dans votre Edge habituel, là où vous êtes déjà connecté à vos "
                         "IA. Milo ne prend ni vos cookies ni votre mot de passe et ne "
@@ -604,6 +609,152 @@ class Milo:
         self.settings.update({"milo_ai_pages": custom})
         return self.ai_pages()
 
+    # -------------------------------------------------- comptes par IA (1.9.6)
+    # Maxence peut avoir deux comptes pour la même IA (ex. Claude principal
+    # payant, Claude secondaire gratuit quand il n'a plus de tokens). Chaque
+    # compte vit dans un profil Edge distinct, avec l'extension Milo
+    # installée/appairée dans ce profil. La répartition choisit l'IA selon
+    # ses points forts ; le COMPTE reste le choix manuel de Maxence, en un
+    # clic au moment d'envoyer. Aucune détection de limite, aucune bascule
+    # automatique en cachette : Milo ne contourne rien, Maxence décide.
+    @staticmethod
+    def _clean_profile_id(value):
+        return re.sub(r"[^A-Za-z0-9-]+", "-", str(value or "")).strip("-")[:80]
+
+    def _edge_profile_view(self):
+        now = time.time()
+        out = []
+        for pid, prof in sorted(self._edge_profiles.items(),
+                                key=lambda kv: str(kv[1].get("label") or kv[0]).lower()):
+            connected = prof.get("waiting", 0) > 0 or (now - prof.get("last_seen", 0)) < 25
+            out.append({"id": pid, "label": prof.get("label") or "Profil Edge",
+                        "connected": connected, "last_seen": prof.get("last_seen") or None})
+        return out
+
+    def ai_accounts(self):
+        """Comptes configurés par IA, état de connexion par profil Edge.
+
+        Par défaut : un compte « principal » par IA. Les comptes ajoutés
+        (secondaire…) sont stockés dans milo_ai_accounts ; le principal
+        reste toujours là, renommable, jamais supprimable par erreur.
+        """
+        profiles = {p["id"]: p for p in self._edge_profile_view()}
+        any_connected = any(p["connected"] for p in profiles.values()) or \
+            (time.time() - self._edge_last_seen) < 25 or self._edge_waiting > 0
+        accounts, seen = [], set()
+        for page in DEFAULT_AI_PAGES:
+            pid = page["provider"]
+            accounts.append({"id": f"{pid}-principal", "provider": pid,
+                             "label": f"{PROVIDER_LABELS[pid]} principal",
+                             "profile_id": "", "is_default": True,
+                             "page_id": page["id"], "page_url": page["url"]})
+            seen.add(f"{pid}-principal")
+        for raw in self.settings.get("milo_ai_accounts") or []:
+            if not isinstance(raw, dict):
+                continue
+            pid = str(raw.get("provider") or "")
+            if pid not in self.EDGE_SITES:
+                continue
+            label = str(raw.get("label") or "").strip()[:60]
+            if not label:
+                continue
+            aid = re.sub(r"[^a-z0-9-]+", "-", str(raw.get("id") or label).lower()).strip("-")[:50]
+            if not aid:
+                continue
+            page = next(p for p in DEFAULT_AI_PAGES if p["provider"] == pid)
+            entry = {"id": aid, "provider": pid, "label": label,
+                     "profile_id": self._clean_profile_id(raw.get("profile_id")),
+                     "is_default": bool(raw.get("is_default")) or aid == f"{pid}-principal",
+                     "page_id": page["id"], "page_url": page["url"]}
+            if aid in seen:  # principal renommé / profil relié : on remplace
+                accounts = [entry if a["id"] == aid else a for a in accounts]
+            else:
+                seen.add(aid)
+                accounts.append(entry)
+        for acc in accounts:
+            prof = profiles.get(acc["profile_id"]) if acc["profile_id"] else None
+            acc["profile_label"] = prof["label"] if prof else ""
+            if prof:
+                acc["connected"] = prof["connected"]
+                acc["state_label"] = (f"connecté (profil Edge « {prof['label']} »)"
+                                      if prof["connected"] else
+                                      f"profil Edge « {prof['label']} » fermé ou extension absente")
+            elif acc["profile_id"]:
+                acc["connected"] = False
+                acc["state_label"] = "profil Edge pas encore vu : ouvre ce profil Edge avec l'extension Milo"
+            elif acc["is_default"]:
+                acc["connected"] = any_connected
+                acc["state_label"] = ("connecté (profil Edge habituel)" if any_connected
+                                      else "profil Edge habituel non appairé ou Edge fermé")
+            else:
+                acc["connected"] = False
+                acc["state_label"] = "pas encore relié à un profil Edge"
+        return accounts
+
+    def _save_accounts(self, accounts):
+        keep = [{k: a.get(k, "") for k in ("id", "provider", "label", "profile_id")}
+                | {"is_default": bool(a.get("is_default"))} for a in accounts]
+        self.settings.update({"milo_ai_accounts": keep})
+
+    def add_ai_account(self, provider, label, profile_id=""):
+        provider = str(provider or "")
+        if provider not in self.EDGE_SITES:
+            raise ValueError("Compte secondaire possible pour Claude, ChatGPT, Gemini et Qwen.")
+        label = str(label or "").strip()[:60]
+        if not label:
+            raise ValueError("Donnez un nom à ce compte, par exemple « Claude secondaire ».")
+        accounts = self.ai_accounts()
+        if any(a["provider"] == provider and a["label"].lower() == label.lower()
+               for a in accounts):
+            raise ValueError(f"Un compte « {label} » existe déjà pour cette IA : choisissez un autre nom.")
+        aid = re.sub(r"[^a-z0-9-]+", "-", label.lower()).strip("-")[:50] or f"{provider}-compte"
+        base, n = aid, 2
+        while any(a["id"] == aid for a in accounts):
+            aid = f"{base}-{n}"; n += 1
+        accounts.append({"id": aid, "provider": provider, "label": label,
+                         "profile_id": self._clean_profile_id(profile_id),
+                         "is_default": False})
+        self._save_accounts(accounts)
+        return self.ai_pages()
+
+    def update_ai_account(self, account_id, label=None, profile_id=None):
+        accounts = self.ai_accounts()
+        acc = next((a for a in accounts if a["id"] == str(account_id or "")), None)
+        if not acc:
+            raise ValueError("Compte introuvable dans Pages IA.")
+        if label is not None:
+            label = str(label).strip()[:60]
+            if not label:
+                raise ValueError("Le nom du compte ne peut pas être vide.")
+            if any(a["id"] != acc["id"] and a["provider"] == acc["provider"]
+                   and a["label"].lower() == label.lower() for a in accounts):
+                raise ValueError(f"Un compte « {label} » existe déjà pour cette IA.")
+            acc["label"] = label
+        if profile_id is not None:
+            acc["profile_id"] = self._clean_profile_id(profile_id)
+        self._save_accounts(accounts)
+        return self.ai_pages()
+
+    def delete_ai_account(self, account_id):
+        accounts = self.ai_accounts()
+        acc = next((a for a in accounts if a["id"] == str(account_id or "")), None)
+        if not acc:
+            raise ValueError("Compte introuvable dans Pages IA.")
+        if acc["is_default"]:
+            raise ValueError("Le compte principal reste toujours là : tu peux le renommer, pas le supprimer.")
+        self._save_accounts([a for a in accounts if a["id"] != acc["id"]])
+        return self.ai_pages()
+
+    def _resolve_account(self, provider, account_id=""):
+        accounts = [a for a in self.ai_accounts() if a["provider"] == provider]
+        if account_id:
+            acc = next((a for a in accounts if a["id"] == str(account_id)), None)
+            if not acc:
+                raise ValueError("Ce compte n'existe plus dans Pages IA : choisis un compte de la liste, "
+                                 "ou utilise le copier/coller.")
+            return acc
+        return next((a for a in accounts if a["is_default"]), accounts[0] if accounts else None)
+
     def _page_candidates(self, task_type, learned, difficulty="moyenne", edge_active=False):
         """Candidats « page IA » : envoi par Maxence, coût API 0.
 
@@ -617,7 +768,14 @@ class Milo:
         """
         fiches = self.strengths()
         out = []
+        accounts_by_provider = {}
+        for acc in self.ai_accounts():
+            accounts_by_provider.setdefault(acc["provider"], []).append(acc)
+        seen_providers = set()
         for page in self.ai_pages()["pages"]:
+            if page["provider"] in seen_providers:
+                continue  # une tâche par IA ; le compte se choisit au clic
+            seen_providers.add(page["provider"])
             pid = page["provider"]
             if pid not in fiches:
                 continue
@@ -637,6 +795,9 @@ class Milo:
                         "channel": "page", "channel_label": "Page Edge" if edge_active else "Page IA",
                         "via_edge": bool(edge_active),
                         "page_id": page["id"], "page_url": page["url"],
+                        "accounts": accounts_by_provider.get(pid, []),
+                        "account_id": (accounts_by_provider.get(pid) or [{}])[0].get("id", ""),
+                        "account_label": (accounts_by_provider.get(pid) or [{}])[0].get("label", ""),
                         "tier": 0, "estimate_usd": 0.0, "strength": strength,
                         "adjustment": adj, "score": round(score, 2)})
         return sorted(out, key=lambda c: -c["score"])
@@ -651,6 +812,9 @@ class Milo:
         task["via_edge"] = bool(cand.get("via_edge"))
         task["page_id"] = cand.get("page_id", "")
         task["page_url"] = cand.get("page_url", "")
+        task["accounts"] = cand.get("accounts", [])
+        task["account_id"] = cand.get("account_id", "")
+        task["account_label"] = cand.get("account_label", "")
         task["estimate_usd"] = 0.0 if (self.free_mode() or task["channel"] == "page") else cand["estimate_usd"]
         why = self._why(task["type"], cand)
         if task["channel"] == "page":
@@ -724,6 +888,10 @@ class Milo:
         return {"project_id": pid, "task_id": task_id, "provider": task["provider"],
                 "label": PROVIDER_LABELS.get(task["provider"], task["provider"]),
                 "page_id": task.get("page_id", ""), "page_url": task.get("page_url", ""),
+                "account_id": task.get("account_id", ""),
+                "account_label": task.get("account_label", ""),
+                "accounts": [a for a in self.ai_accounts()
+                             if a["provider"] == task.get("provider")],
                 "prompt": task["prompt"], "manual_status": task.get("manual_status", ""),
                 "fetch": bool(fetch),
                 "message": ("Page IA rouverte : copiez le résultat de l'IA, puis collez-le "
@@ -830,8 +998,13 @@ class Milo:
         labels = {"connecte": "Connecteur Edge connecté",
                   "non_appaire": "Connecteur Edge non appairé (ou Edge fermé)",
                   "non_installe": "Connecteur Edge non installé"}
+        profiles = self._edge_profile_view()
+        if profiles and any(p["connected"] for p in profiles):
+            connected = True
+            state = "connecte"
         return {"state": state, "label": labels[state], "connected": connected,
                 "has_token": has_token, "last_seen": last_seen or None,
+                "profiles": profiles,
                 "use_pages_in_free_mode": self.edge_pages_setting(),
                 "pages_active": self.edge_pages_setting() and connected,
                 "extension_folder": str(Path(__file__).resolve().parent.parent / "web" / "extension"),
@@ -841,28 +1014,52 @@ class Milo:
                         "réponse quand vous cliquez « Récupérer le résultat ». Aucun mot "
                         "de passe ni cookie pris, aucun envoi automatique."}
 
-    def edge_poll(self, wait=20):
-        """Longue attente de l'extension : renvoie la prochaine commande
-        explicite de Maxence, ou None. Marque l'extension comme connectée."""
+    def _register_edge_profile(self, profile_id, profile_label="", waiting_delta=0):
+        pid = self._clean_profile_id(profile_id)
+        if not pid:
+            return ""
+        prof = self._edge_profiles.setdefault(
+            pid, {"label": "", "last_seen": 0.0, "waiting": 0})
+        label = str(profile_label or "").strip()[:60]
+        if label:
+            prof["label"] = label
+        prof["last_seen"] = time.time()
+        prof["waiting"] = max(0, prof.get("waiting", 0) + waiting_delta)
+        return pid
+
+    def edge_poll(self, wait=20, profile_id="", profile_label=""):
+        """Longue attente de l'extension d'UN profil Edge.
+
+        Ne renvoie qu'une commande adressée à ce profil (ou sans profil
+        précis, pour l'ancien fonctionnement à un seul profil) : le compte
+        secondaire ne peut jamais être pris par le profil principal, ni
+        l'inverse. Marque ce profil comme connecté."""
         wait = max(0.0, min(25.0, float(wait or 0)))
         deadline = time.time() + wait
         with self._edge_cond:
             self._edge_last_seen = time.time()
             self._edge_waiting += 1
+            pid = self._register_edge_profile(profile_id, profile_label, waiting_delta=1)
             try:
                 while True:
                     now = time.time()
                     self._edge_queue = [c for c in self._edge_queue if c["expires"] > now]
-                    if self._edge_queue:
-                        return self._edge_queue.pop(0)
+                    for i, command in enumerate(self._edge_queue):
+                        target = command.get("target_profile_id") or ""
+                        if not target or (pid and target == pid):
+                            return self._edge_queue.pop(i)
                     left = deadline - now
                     if left <= 0:
                         return None
                     self._edge_cond.wait(min(left, 5))
                     self._edge_last_seen = time.time()
+                    if pid:
+                        self._register_edge_profile(pid, profile_label)
             finally:
                 self._edge_waiting -= 1
                 self._edge_last_seen = time.time()
+                if pid:
+                    self._register_edge_profile(pid, profile_label, waiting_delta=-1)
 
     def edge_result(self, command_id, payload):
         payload = payload if isinstance(payload, dict) else {}
@@ -870,14 +1067,17 @@ class Milo:
                   "message": str(payload.get("message") or "")[:500],
                   "result": str(payload.get("result") or "")[:200000],
                   "tab_url": str(payload.get("tab_url") or "")[:500],
-                  "tab_id": payload.get("tab_id") if isinstance(payload.get("tab_id"), int) else None}
+                  "tab_id": payload.get("tab_id") if isinstance(payload.get("tab_id"), int) else None,
+                  "profile_id": self._clean_profile_id(payload.get("profile_id")),
+                  "profile_label": str(payload.get("profile_label") or "")[:60]}
         with self._edge_cond:
             self._edge_last_seen = time.time()
+            self._register_edge_profile(result["profile_id"], result["profile_label"])
             self._edge_results[str(command_id)] = result
             self._edge_cond.notify_all()
         return {"ok": True}
 
-    def _edge_command(self, action, pid, task_id, timeout=35):
+    def _edge_command(self, action, pid, task_id, timeout=35, account_id=""):
         project = self.get(pid)
         if not project:
             raise ValueError("Projet Milo introuvable.")
@@ -891,8 +1091,31 @@ class Milo:
         if not self.edge_token():
             raise ValueError("Connecteur Edge non installé : installez l'extension Milo dans "
                              "Edge et appairez-la depuis Pages IA, ou utilisez le copier/coller.")
+        # Compte choisi par Maxence (défaut : principal). Pour récupérer, on
+        # relit le profil où le prompt a été rempli, jamais un autre compte.
+        if action == "fetch" and task.get("edge_profile_id"):
+            account = self._resolve_account(provider, task.get("account_id") or "")
+            target_profile = task["edge_profile_id"]
+            if account_id and account and account_id != account["id"]:
+                raise ValueError(f"Le résultat est dans le profil Edge de « {task.get('account_label') or account['label']} » : "
+                                 "clique « Récupérer le résultat » sans changer de compte, "
+                                 "ou colle la réponse toi-même dans Milo.")
+        else:
+            account = self._resolve_account(provider, account_id or task.get("account_id") or "")
+            target_profile = account["profile_id"] if account else ""
+        if account and not account["is_default"] and not target_profile:
+            raise ValueError(f"« {account['label']} » n'est pas encore relié à un profil Edge : "
+                             "ouvre ce profil Edge avec l'extension Milo appairée, puis dans Milo "
+                             "Navigateur → Pages IA, relie ce compte à ce profil. "
+                             "Ou choisis le compte principal, ou utilise le copier/coller.")
+        profiles = {p["id"]: p for p in self._edge_profile_view()}
+        if target_profile and not (profiles.get(target_profile) or {}).get("connected"):
+            raise ValueError(f"Profil Edge de « {account['label'] if account else 'ce compte'} » fermé ou extension absente : "
+                             "ouvre ce profil Edge (icône profil en haut d'Edge), vérifie l'extension "
+                             "Milo appairée dans ce profil, puis réessaie. Ou choisis l'autre compte, "
+                             "ou utilise le copier/coller.")
         status = self.edge_status()
-        if not status["connected"]:
+        if not target_profile and not status["connected"]:
             raise ValueError("Connecteur Edge non appairé ou Edge fermé : ouvrez Edge, vérifiez "
                              "l'extension Milo (jeton collé), ou utilisez le copier/coller.")
         prep = self.prepare_task(pid, task_id, fetch=(action == "fetch"))
@@ -901,6 +1124,9 @@ class Milo:
                    "page_url": prep["page_url"], "project_id": pid, "task_id": task_id,
                    "prompt": prep["prompt"] if action == "fill" else prep["prompt"],
                    "tab_url": task.get("edge_tab_url", ""), "tab_id": task.get("edge_tab_id"),
+                   "account_id": account["id"] if account else "",
+                   "account_label": account["label"] if account else "",
+                   "target_profile_id": target_profile,
                    "expires": time.time() + timeout}
         with self._edge_cond:
             self._edge_queue.append(command)
@@ -910,16 +1136,17 @@ class Milo:
                 left = deadline - time.time()
                 if left <= 0:
                     self._edge_queue = [c for c in self._edge_queue if c["id"] != command["id"]]
-                    raise ValueError("L'extension Edge n'a pas répondu à temps : vérifiez qu'Edge "
-                                     "est ouvert avec l'onglet de l'IA, ou utilisez le copier/coller.")
+                    raise ValueError("L'extension Edge n'a pas répondu à temps : vérifiez que le bon "
+                                     "profil Edge est ouvert avec l'onglet de l'IA (mauvais profil ?), "
+                                     "ou utilisez le copier/coller.")
                 self._edge_cond.wait(min(left, 5))
-            return self._edge_results.pop(command["id"]), prep
+            return self._edge_results.pop(command["id"]), prep, account
 
-    def edge_send_task(self, pid, task_id):
+    def edge_send_task(self, pid, task_id, account_id=""):
         """« Envoyer dans Edge » : remplit le prompt dans l'onglet de l'IA.
         Maxence clique lui-même Envoyer dans la page : rien n'est envoyé ici.
         L'onglet rempli est mémorisé pour relire exactement le même."""
-        out, prep = self._edge_command("fill", pid, task_id)
+        out, prep, account = self._edge_command("fill", pid, task_id, account_id=account_id)
         if not out["ok"]:
             raise ValueError(out["message"] or "L'extension Edge n'a pas pu remplir le prompt : "
                              "utilisez « Copier le prompt » en secours.")
@@ -929,21 +1156,28 @@ class Milo:
         task["status"] = "en attente de ton clic Envoyer dans Edge"
         task["edge_tab_url"] = out.get("tab_url") or task.get("edge_tab_url", "")
         task["edge_tab_id"] = out.get("tab_id")
+        if account:
+            task["account_id"] = account["id"]
+            task["account_label"] = account["label"]
+        task["edge_profile_id"] = out.get("profile_id") or (account["profile_id"] if account else "")
+        task["edge_profile_label"] = out.get("profile_label") or ""
         task["error"] = ""
         project["status"] = "en attente d'envoi manuel"
         self._save(project)
         return {"project_id": pid, "task_id": task_id, "page_url": prep["page_url"],
                 "prompt": prep["prompt"], "manual_status": task["manual_status"],
-                "message": "Prompt rempli dans Edge (" + prep["label"] + ") : "
+                "account_id": task.get("account_id", ""),
+                "account_label": task.get("account_label", ""),
+                "message": "Prompt rempli dans Edge (" + (task.get("account_label") or prep["label"]) + ") : "
                            "en attente de ton clic Envoyer dans Edge. Relis-le, cliquez vous-même Envoyer "
                            "dans la page de l'IA, attends la réponse, puis "
                            "reviens dans Milo et clique « Récupérer le résultat »."}
 
-    def edge_fetch_task(self, pid, task_id):
+    def edge_fetch_task(self, pid, task_id, account_id=""):
         """« Récupérer le résultat » : lit la dernière réponse visible dans
         l'onglet mémorisé de l'IA, sur clic explicite, puis tâche terminée,
         assemblage mis à jour et tâches dépendantes relancées."""
-        out, prep = self._edge_command("fetch", pid, task_id)
+        out, prep, account = self._edge_command("fetch", pid, task_id, account_id=account_id)
         if not out["ok"] or not out["result"].strip():
             project = self.get(pid)
             task = self._find_task(project, task_id)
@@ -954,7 +1188,8 @@ class Milo:
             raise ValueError(out["message"] or "Réponse pas encore prête dans Edge : attendez la "
                              "fin de la réponse, ou collez-la vous-même dans Milo.")
         project = self.submit_task_result(pid, task_id, out["result"])
-        return {"project": project, "message": f"Résultat récupéré depuis Edge ({prep['label']}) : "
+        label = (account or {}).get("label") or prep["label"]
+        return {"project": project, "message": f"Résultat récupéré depuis Edge ({label}) : "
                 "tâche terminée, assemblage mis à jour."}
 
     def _save_imported_file(self, project, filename, data_url):
@@ -1606,6 +1841,9 @@ class Milo:
             t["channel_label"] = "API"
             t["via_edge"] = False
             t["edge_tab_url"] = ""
+            t["edge_profile_id"] = t["edge_profile_label"] = ""
+            t["account_id"] = t["account_label"] = ""
+            t["accounts"] = []
             t["page_id"] = t["page_url"] = t["manual_status"] = t["prompt"] = ""
             if ranked or pages:
                 best = merged[0] if edge_active else (ranked[0] if ranked else pages[0])
@@ -2048,6 +2286,11 @@ class Milo:
             if (project.get("final") or {}).get("signature") != before:
                 self._save(project)
         detail = dict(project)
+        detail["tasks"] = [dict(t) for t in project.get("tasks") or []]
+        for t in detail["tasks"]:
+            if t.get("channel") == "page" and t.get("provider") in self.EDGE_SITES:
+                t["accounts"] = [a for a in self.ai_accounts()
+                                 if a["provider"] == t["provider"]]
         detail["progress"] = self._progress(project.get("tasks"))
         detail["files"] = self.project_files(project["id"])
         detail["html_previews"] = self.html_previews(project, sign=sign)

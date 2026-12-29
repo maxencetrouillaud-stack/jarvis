@@ -21,7 +21,7 @@
       "run_at": "document_idle"
     }
   ],
-  "description": "Pont local entre Milo (sur ce PC) et vos IA déjà connectées dans Edge : Gemini, ChatGPT, Claude, Qwen. Milo remplit le prompt préparé, vous cliquez vous-même Envoyer, puis Milo récupère la réponse sur votre demande. Aucun mot de passe ni cookie pris, aucun envoi automatique.",
+  "description": "Pont local entre Milo (sur ce PC) et vos IA déjà connectées dans Edge : Gemini, ChatGPT, Claude, Qwen, compte principal ou secondaire (un profil Edge par compte, choix manuel). Milo remplit le prompt préparé, vous cliquez vous-même Envoyer, puis Milo récupère la réponse sur votre demande. Aucun mot de passe ni cookie pris, aucun envoi automatique.",
   "host_permissions": [
     "https://claude.ai/*",
     "https://chatgpt.com/*",
@@ -38,5 +38,5 @@
     "scripting",
     "alarms"
   ],
-  "version": "1.9.5"
+  "version": "1.9.6"
 }
