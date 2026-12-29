@@ -1,4 +1,4 @@
-"""Faux serveurs reproduisant le format de fil des 4 API (Anthropic, OpenAI, Gemini, Ollama).
+"""Faux serveurs reproduisant le format de fil des 5 API (Anthropic, OpenAI, Gemini, Qwen, Ollama).
 
 Ils servent uniquement aux tests automatiques : ils vérifient que Jarvis envoie des requêtes
 au bon format et sait lire les réponses en flux. Ils ne remplacent pas un essai avec une vraie clé.
@@ -46,6 +46,12 @@ class Fake:
                     return self._j({"data": [{"id": m} for m in fake.models]})
                 if f == "openai" and self.path == "/models":
                     return self._j({"data": [{"id": m} for m in fake.models] + [{"id": "text-embedding-3-small"}]})
+                if f == "qwen" and self.path == "/models":
+                    if self.headers.get("Authorization") != "Bearer cle-test":
+                        return self._j({"error": {"message": "Incorrect API key provided",
+                                                  "code": "invalid_api_key"}}, 401)
+                    extra = ["text-embedding-v4", "qwen3-vl-plus", "qwen-image-plus", "deepseek-v3"]
+                    return self._j({"data": [{"id": m} for m in fake.models + extra]})
                 if f == "gemini" and self.path.startswith("/models"):
                     return self._j({"models": [{"name": f"models/{m}", "supportedGenerationMethods": ["generateContent"]}
                                                for m in fake.models]})
@@ -61,14 +67,14 @@ class Fake:
                 if "embed" in self.path:
                     text = body.get("input") or body.get("content", {}).get("parts", [{}])[0].get("text", "")
                     vec = fake.embed(text)
-                    if f == "openai":
+                    if f in ("openai", "qwen"):
                         return self._j({"data": [{"embedding": vec}]})
                     if f == "gemini":
                         return self._j({"embedding": {"values": vec}})
                     return self._j({"embeddings": [vec]})
                 if fake.fail:
                     return self._j({"error": {"message": fake.fail}}, 500)
-                if f in ("anthropic", "openai") and "temperature" in body and body["model"] == "sans-temperature":
+                if f in ("anthropic", "openai", "qwen") and "temperature" in body and body["model"] == "sans-temperature":
                     return self._j({"error": {"message": "Unsupported parameter: temperature"}}, 400)
                 text = fake.script(body)
                 parts = [text[i:i + 7] for i in range(0, len(text), 7)] or [""]
@@ -83,6 +89,12 @@ class Fake:
                     return self._stream(lines)
                 if f == "openai":
                     assert self.path == "/chat/completions" and body["stream"]
+                    lines = ["data: " + json.dumps({"choices": [{"delta": {"content": p}}]}) + "\n\n" for p in parts]
+                    lines.append("data: [DONE]\n\n")
+                    return self._stream(lines)
+                if f == "qwen":
+                    assert self.path == "/chat/completions" and body["stream"]
+                    assert "max_tokens" in body and "max_completion_tokens" not in body
                     lines = ["data: " + json.dumps({"choices": [{"delta": {"content": p}}]}) + "\n\n" for p in parts]
                     lines.append("data: [DONE]\n\n")
                     return self._stream(lines)

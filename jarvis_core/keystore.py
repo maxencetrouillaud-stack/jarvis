@@ -15,6 +15,7 @@ ENV_NAMES = {
     "anthropic": "ANTHROPIC_API_KEY",
     "openai": "OPENAI_API_KEY",
     "gemini": "GEMINI_API_KEY",
+    "qwen": "DASHSCOPE_API_KEY",
     "ollama": "OLLAMA_API_KEY",
 }
 
