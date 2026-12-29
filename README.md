@@ -104,6 +104,23 @@ réseau) et tourne dans une iframe sandboxée (`sandbox="allow-scripts"`
 seulement, origine opaque) : aucun accès à l'interface Milo, à son jeton de
 session, à ses réglages ni à ses clés.
 
+**Assemblage final** : Milo est le chef jusqu'au bout. Quand les tâches sont
+terminées, il récupère tout ce que les IA ont produit (code, images, textes,
+résultats) et fabrique **un seul résultat final** dans le dossier `resultat/`
+de l'espace projet : un site complet assemblé (`resultat/index.html`, textes
+intégrés, images incorporées et copiées dans `resultat/assets/`) ou, pour un
+projet texte, un document final (`resultat/resultat.md`, aussi affiché en
+page). C'est ce résultat final que le panneau de droite montre par défaut
+(« ★ Résultat final ») ; les morceaux des IA restent consultables dans le
+détail du projet et dans le choix de version du panneau. L'assemblage se fait
+en local, par règles, coût 0 ; un agent n'aide que si les morceaux ne forment
+pas un site complet (fragment HTML) — modèle local d'abord, puis en mode
+gratuit Gemini Helium / Qwen gratuit seulement, jamais Claude ni GPT en mode
+gratuit. Si l'assemblage échoue, Milo le dit clairement et montre le meilleur
+morceau à la place, sans rien perdre. Un projet terminé avant cette étape est
+assemblé automatiquement à sa première ouverture. Reprendre un projet dont
+les morceaux n'ont pas changé ne réassemble pas.
+
 **Milo apprend de l'historique** (sans fine-tuning) : chaque décision de routage est
 journalisée localement (`milo_projects/journal.jsonl` : type de tâche, difficulté,
 modèle choisi, coût, succès/échec, escalades) et vous pouvez noter chaque résultat

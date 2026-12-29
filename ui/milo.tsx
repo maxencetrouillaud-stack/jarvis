@@ -88,8 +88,8 @@ function SitePanel({ sites, idx, setIdx, onClose }: any) {
         <button className={tab === "apercu" ? "on" : ""} onClick={() => setTab("apercu")}>Aperçu</button>
         <button className={tab === "code" ? "on" : ""} onClick={() => setTab("code")}>Code</button>
         {sites.length > 1 && <select className="select" value={idx} onChange={(e) => setIdx(Number(e.target.value))}
-          title="Choisir la version du site">
-          {sites.map((x: any, i: number) => <option key={i} value={i}>{x.name} · {x.source}</option>)}
+          title="Résultat final assemblé par Milo, ou un morceau d'une IA">
+          {sites.map((x: any, i: number) => <option key={i} value={i}>{x.final ? "★ Résultat final" : x.name} · {x.source}</option>)}
         </select>}
       </div>
       {tab === "apercu"
@@ -190,7 +190,8 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
         <p className="muted">Donnez une idée : Milo la découpe sur ce PC, sans consommer de token,
           répartit les tâches entre les IA (code → Qwen, graphismes → GPT, images → Gemini,
           architecture et revue → Claude) et choisit le modèle le moins coûteux capable de réussir.
-          Tout ce que les IA produisent est regroupé ici, dans la vue globale des projets.</p>
+          Ensuite Milo récupère tout ce que les IA produisent, l'assemble et vous montre le
+          résultat final à droite de l'écran : vous n'avez pas à chercher les morceaux dans chaque IA.</p>
       </div></header>
       <div className="card">
         <label>Idée de projet
@@ -233,12 +234,18 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
         <p className="muted small">État : {cur.status} · estimé {money(cur.estimate_usd)} ·
           dépensé {money(cur.spent_usd)} · créé le {fmtDate(cur.created)} · mis à jour le {fmtDate(cur.updated)}</p>
         <Progress p={cur.progress} />
+        {cur.final?.message && <div className="milo-resume">
+          <h4>Résultat final assemblé par Milo</h4>
+          <p className="small">{cur.final.message}</p>
+          {cur.final.path && <p className="muted small">Fichier : {cur.final.path} ·
+            les morceaux des IA restent consultables ci-dessous.</p>}
+        </div>}
         {cur.resume && <div className="milo-resume">
           <h4>Résumé du projet</h4>
           <Markdown text={cur.resume} />
         </div>}
         {cur.html_previews?.length > 0 && !panelOpen && <div className="row">
-          <button className="btn" onClick={() => setPanelOpen(true)}>Ouvrir le site à droite</button>
+          <button className="btn" onClick={() => setPanelOpen(true)}>Ouvrir le résultat final à droite</button>
         </div>}
         {cur.tasks?.length > 0 && <>
           <h4>Plan et résultats des IA</h4>

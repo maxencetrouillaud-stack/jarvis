@@ -405,6 +405,112 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class MiloAssemblyTest(MiloTest):
+    """Assemblage final : Milo récupère les morceaux des IA et fabrique UN
+    résultat unique (resultat/), montré par défaut à droite."""
+
+    def _project_with_pieces(self):
+        project = self.milo.create("Un site compteur avec un texte et un visuel")
+        by_type = {}
+        for t in project["tasks"]:
+            by_type.setdefault(t["type"], t)
+        code = by_type.get("code") or project["tasks"][0]
+        code["type"] = "code"
+        code["result"] = f"```html\n{COMPTEUR}\n```"
+        code["status"] = "terminée"
+        others = [t for t in project["tasks"] if t["id"] != code["id"]]
+        texte = others[0]
+        texte["type"] = "writing"
+        texte["title"] = "Texte de présentation"
+        texte["result"] = ("Bienvenue sur le compteur de Maxence.\n\n"
+                           "Cliquez sur le bouton pour ajouter un point à chaque fois.")
+        texte["status"] = "terminée"
+        for t in others[1:]:
+            t["status"] = "terminée"
+            t["result"] = "Revue : tout est cohérent, aucun point bloquant à signaler ici."
+        self.milo._save(project)
+        ws = self.milo.dir / project["id"]
+        (ws / "visuel.png").write_bytes(b"\x89PNG\r\n\x1a\nfaux-visuel")
+        return project
+
+    def test_code_image_text_assembled_into_one_final_shown_first(self):
+        project = self._project_with_pieces()
+        done = self.milo.run(project["id"])  # tâches déjà terminées : assemblage seul
+        self.assertEqual(done["status"], "terminé")
+        final = done["final"]
+        self.assertEqual(final["status"], "assemblé")
+        self.assertEqual(final["kind"], "site")
+        self.assertEqual(final["path"], "resultat/index.html")
+        self.assertEqual(final["cost_usd"], 0.0)
+        ws = self.milo.dir / project["id"]
+        page = (ws / "resultat" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("+1", page)                       # le code du compteur
+        self.assertIn("Bienvenue sur le compteur", page)  # le texte intégré
+        self.assertIn("data:image/png;base64,", page)    # l'image incorporée
+        self.assertTrue((ws / "resultat" / "assets" / "visuel.png").is_file())
+        self.assertTrue((ws / "resultat" / "LISEZ-MOI.md").is_file())
+        # Le panneau de droite montre le résultat final par défaut (en premier),
+        # les morceaux restent consultables ensuite.
+        detail = self.milo.project_detail(project["id"])
+        self.assertTrue(detail["html_previews"][0]["final"])
+        self.assertEqual(detail["html_previews"][0]["name"], "resultat/index.html")
+        self.assertIn("Bienvenue", detail["html_previews"][0]["content"])
+        self.assertGreater(len(detail["html_previews"]), 1)
+        self.assertIn("Résultat final assemblé", detail["final"]["message"])
+        # Reprise : morceaux inchangés, aucun nouvel appel, même résultat.
+        calls = len(self.brain.calls)
+        again = self.milo.run(project["id"])
+        self.assertEqual(len(self.brain.calls), calls)
+        self.assertEqual(again["final"]["signature"], final["signature"])
+
+    def test_document_project_assembled(self):
+        project = self.milo.create("Un guide de démarrage")
+        for t in project["tasks"]:
+            t["status"] = "terminée"
+            t["result"] = f"Contenu détaillé de la tâche {t['title']}, prêt à lire."
+        self.milo._save(project)
+        done = self.milo.run(project["id"])
+        self.assertEqual(done["final"]["kind"], "document")
+        ws = self.milo.dir / project["id"]
+        doc = (ws / "resultat" / "resultat.md").read_text(encoding="utf-8")
+        for t in project["tasks"]:
+            self.assertIn(t["title"], doc)
+        detail = self.milo.project_detail(project["id"])
+        self.assertTrue(detail["html_previews"][0]["final"])
+
+    def test_assembly_failure_falls_back_to_best_piece(self):
+        project = self._project_with_pieces()
+        original = Milo._build_final
+
+        def boom(self_, project_, complete=None):
+            raise RuntimeError("assemblage cassé exprès")
+        Milo._build_final = boom
+        try:
+            done = self.milo.run(project["id"])
+        finally:
+            Milo._build_final = original
+        self.assertEqual(done["final"]["status"], "repli")
+        self.assertIn("assemblage complet a échoué", done["final"]["message"])
+        self.assertIn("meilleur morceau", done["final"]["message"])
+        ws = self.milo.dir / project["id"]
+        self.assertIn("+1", (ws / "resultat" / "index.html").read_text(encoding="utf-8"))
+        # Rien n'est perdu : les morceaux des IA sont toujours là.
+        self.assertTrue(all(t["result"] for t in done["tasks"]))
+        detail = self.milo.project_detail(project["id"])
+        self.assertTrue(detail["html_previews"][0]["final"])
+
+    def test_old_finished_project_assembled_on_open(self):
+        # Projet terminé avant l'assemblage (compteur) : à l'ouverture du
+        # détail, Milo assemble et le résultat final passe devant.
+        project = self._project_with_pieces()
+        project["status"] = "terminé"
+        self.milo._save(project)
+        self.assertNotIn("final", self.milo.get(project["id"]))
+        detail = self.milo.project_detail(project["id"])
+        self.assertEqual(detail["final"]["status"], "assemblé")
+        self.assertTrue(detail["html_previews"][0]["final"])
+
+
 class MiloLearningTest(MiloTest):
     def test_journal_feedback_and_avoid(self):
         project = self.milo.create("Crée une application de suivi")
@@ -508,6 +614,19 @@ class MiloFreeModeTest(unittest.TestCase):
         done = self.milo.run(project["id"])
         self.assertEqual(done["status"], "terminé")
         self.assertFalse(any(c.startswith(("anthropic:", "openai:")) for c in self.brain.calls))
+
+    def test_assembly_free_cost_zero_never_paid(self):
+        project = self.milo.create("Crée une application de suivi")
+        done = self.milo.run(project["id"])
+        self.assertEqual(done["status"], "terminé")
+        self.assertEqual(done["final"]["status"], "assemblé")
+        self.assertEqual(done["final"]["cost_usd"], 0.0)
+        self.assertEqual(done["spent_usd"], 0.0)
+        self.assertFalse(any(c.startswith(("anthropic:", "openai:")) for c in self.brain.calls))
+        ws = self.milo.dir / project["id"]
+        self.assertTrue((ws / "resultat" / "index.html").is_file())
+        detail = self.milo.project_detail(project["id"])
+        self.assertTrue(detail["html_previews"][0]["final"])
 
     def test_disabling_restores_full_routing(self):
         self.settings.update({"milo_free_mode": False})
