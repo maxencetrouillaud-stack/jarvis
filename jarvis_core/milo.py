@@ -454,7 +454,7 @@ class Milo:
         self._running = set()
         # Connecteur Edge (1.9.4) : file de commandes éphémère, en mémoire
         # seulement. Une commande n'existe que parce que Maxence vient de
-        # cliquer « Envoyer dans Edge » ou « Récupérer le résultat » dans
+        # cliquer « Envoyer dans Edge » ou « Récupérer le résultat dans Edge » dans
         # Milo ; elle expire vite si l'extension ne répond pas, pour ne
         # jamais remplir une page plus tard sans qu'il s'y attende.
         self._edge_cond = threading.Condition()
@@ -959,6 +959,42 @@ class Milo:
             self.run_async(pid)
         return project
 
+    def delete_task_result(self, pid, task_id):
+        """« Supprimer ce résultat et recommencer » : efface le résultat
+        d'une tâche (ex. fragment ChatGPT pas bon), la remet en
+        « à envoyer », réassemble le résultat final sans ce morceau.
+        Relance propre ensuite via Edge ou copier/coller."""
+        project = self.get(pid)
+        if not project:
+            raise ValueError("Projet Milo introuvable.")
+        task = self._find_task(project, task_id)
+        if not (task.get("result") or "").strip():
+            raise ValueError("Cette tâche n'a pas encore de résultat à supprimer.")
+        task["result"] = ""
+        task["error"] = ""
+        task["feedback"] = ""
+        task["edge_tab_id"] = None
+        task["edge_tab_url"] = ""
+        task["edge_profile_id"] = ""
+        if task.get("channel") == "page":
+            task["status"] = "à envoyer"
+            task["manual_status"] = "à envoyer"
+            project["status"] = "en attente d'envoi manuel"
+        else:
+            task["status"] = "à faire"
+            task["manual_status"] = ""
+            project["status"] = "en pause"
+        self._save(project)
+        self._assemble(project)
+        if not self._done_tasks(project):
+            ws = self._workspace(pid)
+            for name in ("resultat/index.html", "resultat/resultat.md"):
+                stale = ws / name
+                if stale.is_file():
+                    stale.unlink()
+        self._save(project)
+        return project
+
     # -------------------------------------------------- connecteur Edge (1.9.4)
     # Extension Microsoft Edge « Milo » (web/extension/) installée par
     # Maxence dans son Edge habituel, déjà connecté à Gemini, ChatGPT,
@@ -966,7 +1002,7 @@ class Milo:
     # sur 127.0.0.1 avec un jeton d'appairage. Semi-automatique strict :
     # Milo remplit le prompt préparé dans l'onglet de l'IA, Maxence clique
     # lui-même « Envoyer » dans la page ; la récupération de la dernière
-    # réponse visible ne se fait que sur son clic « Récupérer le résultat ».
+    # réponse visible ne se fait que sur son clic « Récupérer le résultat dans Edge ».
     # Aucun cookie, aucun mot de passe, aucun autre onglet lu, aucun envoi
     # automatique, rien en arrière-plan sans commande explicite.
     EDGE_SITES = {
@@ -1011,7 +1047,7 @@ class Milo:
                 "note": "L'extension Milo dans votre Microsoft Edge fait le pont avec vos "
                         "IA déjà connectées : Milo remplit le prompt préparé, vous cliquez "
                         "vous-même Envoyer dans la page de l'IA, puis Milo récupère la "
-                        "réponse quand vous cliquez « Récupérer le résultat ». Aucun mot "
+                        "réponse quand vous cliquez « Récupérer le résultat dans Edge ». Aucun mot "
                         "de passe ni cookie pris, aucun envoi automatique."}
 
     def _register_edge_profile(self, profile_id, profile_label="", waiting_delta=0):
@@ -1098,7 +1134,7 @@ class Milo:
             target_profile = task["edge_profile_id"]
             if account_id and account and account_id != account["id"]:
                 raise ValueError(f"Le résultat est dans le profil Edge de « {task.get('account_label') or account['label']} » : "
-                                 "clique « Récupérer le résultat » sans changer de compte, "
+                                 "clique « Récupérer le résultat dans Edge » sans changer de compte, "
                                  "ou colle la réponse toi-même dans Milo.")
         else:
             account = self._resolve_account(provider, account_id or task.get("account_id") or "")
@@ -1171,22 +1207,35 @@ class Milo:
                 "message": "Prompt rempli dans Edge (" + (task.get("account_label") or prep["label"]) + ") : "
                            "en attente de ton clic Envoyer dans Edge. Relis-le, cliquez vous-même Envoyer "
                            "dans la page de l'IA, attends la réponse, puis "
-                           "reviens dans Milo et clique « Récupérer le résultat »."}
+                           "reviens dans Milo et clique « Récupérer le résultat dans Edge »."}
 
     def edge_fetch_task(self, pid, task_id, account_id=""):
-        """« Récupérer le résultat » : lit la dernière réponse visible dans
+        """« Récupérer le résultat dans Edge » : lit la dernière réponse visible dans
         l'onglet mémorisé de l'IA, sur clic explicite, puis tâche terminée,
         assemblage mis à jour et tâches dépendantes relancées."""
         out, prep, account = self._edge_command("fetch", pid, task_id, account_id=account_id)
-        if not out["ok"] or not out["result"].strip():
+        result = (out.get("result") or "").strip()
+        # Fragment trop court (ex. 278 caractères lus chez ChatGPT au lieu
+        # de la proposition complète) : on refuse plutôt que terminer la
+        # tâche avec un bout. Une vraie réponse courte peut toujours être
+        # collée à la main dans Milo.
+        fragment = bool(out["ok"]) and 0 < len(result) < 350
+        if not out["ok"] or not result or fragment:
             project = self.get(pid)
             task = self._find_task(project, task_id)
             task["manual_status"] = "clique Récupérer le résultat"
             task["status"] = "clique Récupérer le résultat"
-            task["error"] = out["message"] or ""
+            message = out["message"] or ""
+            if fragment:
+                message = (f"Réponse pas encore prête ou fragment trop court "
+                           f"({len(result)} caractères lus dans Edge) : attends la fin "
+                           "de la réponse de l'IA, puis clique à nouveau "
+                           "« Récupérer le résultat dans Edge ». Si la vraie réponse "
+                           "est courte, colle-la toi-même dans Milo.")
+            task["error"] = message
             self._save(project)
-            raise ValueError(out["message"] or "Réponse pas encore prête dans Edge : attendez la "
-                             "fin de la réponse, ou collez-la vous-même dans Milo.")
+            raise ValueError(message or "Réponse pas encore prête dans Edge : attends la "
+                             "fin de la réponse, puis réessaie, ou colle-la toi-même dans Milo.")
         project = self.submit_task_result(pid, task_id, out["result"])
         label = (account or {}).get("label") or prep["label"]
         return {"project": project, "message": f"Résultat récupéré depuis Edge ({label}) : "
@@ -1870,11 +1919,31 @@ class Milo:
         return self.dir / f"{pid}.json"
 
     def _save(self, project):
-        project["updated"] = time.time()
-        tmp = self._path(project["id"]).with_suffix(".tmp")
-        tmp.write_text(json.dumps(project, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(self._path(project["id"]))
-        self._write_workspace(project)
+        with self._lock:
+            # Anti-écrasement entre threads : un run en arrière-plan qui
+            # sauvegarde sa copie ne doit pas effacer un message de chat ou
+            # des tâches ajoutés entre-temps (ex. depuis Milo mobile).
+            existing = self.get(project["id"])
+            if existing:
+                seen = {(c.get("at"), c.get("role"), c.get("text"))
+                        for c in project.get("chat") or []}
+                extra_chat = [c for c in existing.get("chat") or []
+                              if (c.get("at"), c.get("role"), c.get("text")) not in seen]
+                if extra_chat:
+                    project["chat"] = sorted(
+                        list(project.get("chat") or []) + extra_chat,
+                        key=lambda c: c.get("at") or 0)
+                known = {t.get("id") for t in project.get("tasks") or []}
+                extra_tasks = [t for t in existing.get("tasks") or []
+                               if t.get("id") not in known]
+                if extra_tasks:
+                    project["tasks"] = list(project.get("tasks") or []) + extra_tasks
+            project["updated"] = time.time()
+            tmp = self._path(project["id"]).with_suffix(
+                f".{threading.get_ident()}.tmp")
+            tmp.write_text(json.dumps(project, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(self._path(project["id"]))
+            self._write_workspace(project)
 
     def _write_workspace(self, project):
         """Espace projet local : un fichier par tâche terminée + résumé."""

@@ -970,7 +970,8 @@ class MiloAiPagesImportTest(unittest.TestCase):
         self.assertIn("import_summary", detail)
         self.assertTrue(detail["tasks"])
         ui = (Path(__file__).resolve().parent.parent / "ui/milo.tsx").read_text(encoding="utf-8")
-        for label in ("Préparer l'envoi", "Copier le prompt", "Va chercher le résultat",
+        for label in ("Secours : navigateur interne de Milo", "Copier le prompt",
+                      "Récupérer le résultat dans Edge",
                       "Coller le résultat", "Importer un projet commencé"):
             self.assertIn(label, ui)
 
@@ -1190,7 +1191,7 @@ class MiloEdgeConnectorTest(unittest.TestCase):
             seen.append(command)
             self.assertEqual(command["action"], "fetch")
             return {"ok": True, "result": "Revue de Claude via Edge : tout est cohérent, "
-                    "voici la version finale vérifiée et complète."}
+                    "voici la version finale vérifiée et complète." + " Détail vérifié point par point, tâche par tâche." * 10}
         ext = self._fake_extension([fill_reply, fetch_reply])
         out = self.milo.edge_send_task(self.pid, self.tid)
         self.assertIn("cliquez vous-même Envoyer", out["message"])
@@ -1268,8 +1269,81 @@ class MiloEdgeConnectorTest(unittest.TestCase):
             self.assertIn(label, browser_ui)
         milo_ui = (root / "ui/milo.tsx").read_text(encoding="utf-8")
         self.assertIn("Envoyer dans Edge", milo_ui)
-        self.assertIn("Récupérer le résultat", milo_ui)
+        self.assertIn("Récupérer le résultat dans Edge", milo_ui)
         self.assertIn("Copier le prompt", milo_ui)  # repli manuel toujours là
+
+
+    def test_edge_is_the_only_primary_path_internal_browser_is_backup(self):
+        # Bug réel (test Edge de Maxence) : « Va chercher le résultat »
+        # ouvrait le navigateur interne de Milo, où la conversation Edge
+        # n'est pas. Edge connecté = un seul bouton principal de
+        # récupération, qui lit l'onglet Edge via l'extension ; le flux
+        # interne est un secours replié, jamais principal.
+        root = Path(__file__).resolve().parent.parent
+        ui = (root / "ui/milo.tsx").read_text(encoding="utf-8")
+        self.assertIn("Récupérer le résultat dans Edge</button>", ui)
+        self.assertIn('className="btn primary" disabled={!edgeConnected(t)}', ui)
+        self.assertIn("Secours : navigateur interne de Milo / copier-coller", ui)
+        self.assertIn("Secours : va chercher le résultat (navigateur interne)", ui)
+        self.assertIn("Secours : préparer l'envoi (navigateur interne)", ui)
+        # L'ancien bouton principal a disparu, pour toutes les IA.
+        self.assertNotIn('>Va chercher le résultat</button>', ui)
+        self.assertNotIn(">Préparer l'envoi</button>", ui)
+        # Edge non connecté : message clair, pas d'ouverture surprise.
+        self.assertIn("Connecteur Edge pas connecté", ui)
+        self.assertIn("Milo n'ouvrira pas son navigateur interne tout seul", ui)
+        # Le secours replié vient après le bouton principal Edge.
+        self.assertLess(ui.index("Récupérer le résultat dans Edge</button>"),
+                        ui.index("Secours : navigateur interne de Milo"))
+        # Backend : l'état connecté arrive à l'UI par compte, pour les
+        # 4 IA Edge (Gemini, ChatGPT, Qwen, Claude).
+        self.milo.edge_token(create=True)
+        self.milo.edge_poll(0)
+        detail = self.milo.project_detail(self.pid)
+        task = [t for t in detail["tasks"] if t["id"] == self.tid][0]
+        self.assertTrue(any(a["connected"] for a in task["accounts"]))
+        for provider in ("gemini", "openai", "qwen", "anthropic"):
+            accs = [a for a in self.milo.ai_accounts()
+                    if a["provider"] == provider and a["is_default"]]
+            self.assertTrue(accs and accs[0]["connected"], provider)
+
+
+    def test_fragment_too_short_refused_and_delete_result(self):
+        # Bug réel : lecture ChatGPT de 278 caractères (fragment) avait
+        # terminé la tâche. Milo refuse et demande de réessayer.
+        self.milo.edge_token(create=True)
+        fragment = "Attention : les bibliothèques 3D peuvent nécessiter Internet. " * 4
+        self.assertLess(len(fragment), 350)
+        ext = self._fake_extension([
+            lambda c: {"ok": True, "result": fragment}])
+        with self.assertRaisesRegex(ValueError, "fragment trop court"):
+            self.milo.edge_fetch_task(self.pid, self.tid)
+        ext.join(5)
+        task = [t for t in self.milo.get(self.pid)["tasks"] if t["id"] == self.tid][0]
+        self.assertNotEqual(task["status"], "terminée")
+        self.assertEqual(task["manual_status"], "clique Récupérer le résultat")
+        # Lecture robuste côté extension : attente fin de génération,
+        # stabilité du texte, bloc le plus long, Stop en français.
+        root = Path(__file__).resolve().parent.parent
+        content = (root / "web/extension/content.js").read_text(encoding="utf-8")
+        for needle in ("stable", "Arrêter", "slice(-3)", "readAnswer(msg.provider"):
+            self.assertIn(needle, content)
+        # Supprimer un résultat pas bon et recommencer.
+        self.milo.submit_task_result(self.pid, self.tid, fragment)
+        task = [t for t in self.milo.get(self.pid)["tasks"] if t["id"] == self.tid][0]
+        self.assertEqual(task["status"], "terminée")
+        project = self.milo.delete_task_result(self.pid, self.tid)
+        task = [t for t in project["tasks"] if t["id"] == self.tid][0]
+        self.assertEqual(task["result"], "")
+        self.assertEqual(task["status"], "à envoyer")
+        self.assertEqual(task["manual_status"], "à envoyer")
+        self.assertNotIn("bibliothèques 3D",
+                         json.dumps(project.get("final") or {}))
+        with self.assertRaisesRegex(ValueError, "pas encore de résultat"):
+            self.milo.delete_task_result(self.pid, self.tid)
+        ui = (root / "ui/milo.tsx").read_text(encoding="utf-8")
+        self.assertIn("Supprimer ce résultat et recommencer", ui)
+        self.assertIn("window.confirm", ui)
 
 
 class MiloEdgeRouting195Test(unittest.TestCase):
@@ -1372,7 +1446,7 @@ class MiloEdgeRouting195Test(unittest.TestCase):
                        "message": "rempli"},
             lambda c: {"ok": True, "tab_url": "https://claude.ai/chat/abc", "tab_id": 42,
                        "result": "Revue de Claude via Edge : tout est cohérent, "
-                                 "voici la version finale vérifiée et complète."},
+                                 "voici la version finale vérifiée et complète." + " Détail vérifié point par point, tâche par tâche." * 10},
         ])
         out = self.milo.edge_send_task(project["id"], review["id"])
         self.assertIn("en attente de ton clic Envoyer dans Edge", out["message"])
@@ -1536,7 +1610,7 @@ class MiloSecondAccount196Test(unittest.TestCase):
             lambda c: {"ok": True, "tab_url": "https://claude.ai/chat/sec",
                        "tab_id": 9, "profile_id": "profil-secondaire",
                        "result": "Revue du compte secondaire : tout est cohérent, "
-                                 "voici la version finale complète et vérifiée."},
+                                 "voici la version finale complète et vérifiée." + " Détail vérifié point par point, tâche par tâche." * 10},
         ])
         self.milo.edge_send_task(self.pid, self.review["id"], secondary["id"])
         out = self.milo.edge_fetch_task(self.pid, self.review["id"])

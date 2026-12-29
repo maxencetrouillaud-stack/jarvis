@@ -124,7 +124,7 @@ def handle(app, method, path, q, body):
         if b.get("launch"):
             milo.run_async(project["id"])
         return milo.project_detail(project["id"], sign=sign)
-    m = re.match(r"^/api/milo/projects/([\w-]+)/tasks/([\w-]+)/(channel|prepare|sent|fetch|result|edge-send|edge-fetch)$", path)
+    m = re.match(r"^/api/milo/projects/([\w-]+)/tasks/([\w-]+)/(channel|prepare|sent|fetch|result|edge-send|edge-fetch|delete-result)$", path)
     if m and method == "POST":
         pid, task_id, action = m.groups()
         b = body() or {}
@@ -148,6 +148,8 @@ def handle(app, method, path, q, body):
                 detail = milo.project_detail(pid, sign=sign)
                 detail["edge_message"] = out["message"]
                 return detail
+            elif action == "delete-result":
+                milo.delete_task_result(pid, task_id)
             elif action == "sent":
                 milo.mark_task_sent(pid, task_id)
             elif action == "result":

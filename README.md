@@ -105,10 +105,12 @@ même refuser dans la fenêtre visible ; dans ce cas le secours reste
 résultat revient alors par collage). Aucun drapeau furtif ni protection
 désactivée : Milo ne cache pas ce qu'il est. Vous vous connectez une fois à chaque compte, la session reste sur
 votre PC ; Milo ne voit ni ne stocke aucun mot de passe. Pour chaque tâche, Milo prépare le
-prompt exact (« Préparer l'envoi », « Copier le prompt »), vous collez et
-envoyez vous-même, puis « Va chercher le résultat » rouvre la page et la zone
-de collage : vous collez la réponse, la tâche passe terminée et l'assemblage
-se met à jour. Aucun envoi automatique dans vos comptes. En mode gratuit,
+prompt exact, vous collez et envoyez vous-même, puis vous collez la réponse
+dans Milo : la tâche passe terminée et l'assemblage se met à jour. Sur une
+tâche, le chemin principal est Edge (« Envoyer dans Edge » puis
+« Récupérer le résultat dans Edge ») ; l'ancien flux navigateur interne est
+relégué en secours replié (« Secours : navigateur interne de Milo »), car la
+conversation n'y est pas. Aucun envoi automatique dans vos comptes. En mode gratuit,
 les pages Claude/ChatGPT permettent d'utiliser vos comptes sans crédits API.
 
 ### Connecteur Edge (1.9.4, répartition en 1.9.5, deuxième compte en 1.9.6)
@@ -144,7 +146,7 @@ active l'onglet de l'IA dans votre Edge déjà connecté et remplit le prompt
 préparé — vous relisez et cliquez vous-même **Envoyer** dans la page de
 l'IA, Milo n'envoie jamais rien tout seul (état « en attente de ton clic
 Envoyer dans Edge »). Quand la réponse est affichée,
-**« Récupérer le résultat »** relit le même onglet mémorisé, termine la
+**« Récupérer le résultat dans Edge »** relit le même onglet mémorisé, termine la
 tâche, met l'assemblage à jour et relance les tâches dépendantes. Le pont reste sur ce PC
 (127.0.0.1 uniquement, jeton d'appairage requis, aucune exposition réseau) ;
 l'extension ne connaît que les sites IA connus (Gemini, ChatGPT, Claude,
@@ -177,7 +179,7 @@ compte vit dans un profil Edge distinct :
 Ensuite, sur une tâche Claude en canal Page Edge, deux boutons apparaissent :
 **« Claude principal »** et **« Claude secondaire »**. Cliquez celui que vous
 voulez : Milo remplit le prompt dans le bon profil Edge, vous cliquez
-vous-même Envoyer, puis « Récupérer le résultat » relit le même profil et le
+vous-même Envoyer, puis « Récupérer le résultat dans Edge » relit le même profil et le
 même onglet. Si le profil est fermé ou pas encore relié, Milo le dit en
 français simple et le copier/coller reste disponible.
 

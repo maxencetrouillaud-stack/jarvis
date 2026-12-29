@@ -249,6 +249,11 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
       toast(rating === "bien" ? "Noté, merci : Milo s'en souviendra." : "Noté : Milo évitera ce modèle pour ce type de tâche si ça se répète."); }
     catch (e: any) { toast(e.message, "error"); }
   };
+  // Edge connecté pour cette tâche ? Alors UN seul chemin principal :
+  // Envoyer dans Edge / Récupérer le résultat dans Edge. L'ancien flux
+  // navigateur interne (« Va chercher le résultat ») ouvrait le navigateur
+  // de Milo, où la conversation n'est pas : il passe en secours replié.
+  const edgeConnected = (t: any) => (t.accounts || []).some((a: any) => a.connected);
   const taskRow = (t: any, inProject: boolean) => (
     <div key={t.id} className="bitem">
       <b>{t.title}</b>
@@ -270,33 +275,45 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
         <div className="milo-manual">
           <small className="muted">Page Edge {t.account_label || PROVIDER_LABELS[t.provider] || t.provider} · état : {t.manual_status || t.status}.
             {t.manual_status === "en attente de ton clic Envoyer dans Edge"
-              ? " Le prompt est rempli dans Edge : clique Envoyer dans la page de l'IA, attends la réponse, puis clique « Récupérer le résultat » ici."
+              ? " Le prompt est rempli dans Edge : clique Envoyer dans la page de l'IA, attends la réponse, puis clique « Récupérer le résultat dans Edge » ici."
               : t.manual_status === "clique Récupérer le résultat"
-              ? " Quand la réponse est affichée dans Edge, clique « Récupérer le résultat » ici."
+              ? " Quand la réponse est affichée dans Edge, clique « Récupérer le résultat dans Edge » ici."
               : " Clique « Envoyer dans Edge » : Milo remplit le prompt, tu cliques Envoyer dans la page de l'IA."}
             {" "}Aucun envoi automatique, aucun mot de passe ni cookie pris.</small>
           {(t.accounts || []).length > 1 && (
             <small className="muted">Quel compte ? C'est ton choix, en un clic — aucune bascule automatique.
               Si ton compte principal n'a plus de tokens, clique le compte secondaire : Milo remplit
               le prompt dans son profil Edge, tu cliques Envoyer toi-même.</small>)}
+          {!edgeConnected(t) && (
+            <small className="muted">Connecteur Edge pas connecté : ouvre ton Edge avec l'extension Milo
+              appairée, puis réessaie. En attendant, le copier/coller ci-dessous marche toujours.
+              Milo n'ouvrira pas son navigateur interne tout seul.</small>)}
           <span className="row small">
             {(t.accounts && t.accounts.length ? t.accounts : [{ id: "", label: "Envoyer dans Edge" }]).map((acc: any) => (
               <button key={acc.id || "defaut"} className="btn primary"
+                disabled={!edgeConnected(t)}
                 title={acc.state_label || ""}
                 onClick={() => taskAction(t, "edge-send", { account_id: acc.id || "" })}>
                 {(t.accounts || []).length > 1 ? acc.label : "Envoyer dans Edge"}</button>))}
-            <button className="btn" onClick={() => taskAction(t, "edge-fetch", { account_id: t.account_id || "" })}>Récupérer le résultat</button>
+            <button className="btn primary" disabled={!edgeConnected(t)}
+              onClick={() => taskAction(t, "edge-fetch", { account_id: t.account_id || "" })}>Récupérer le résultat dans Edge</button>
           </span>
           {(t.accounts || []).length > 1 && (
             <small className="muted">{(t.accounts || []).map((acc: any) =>
               `${acc.label} : ${acc.state_label || ""}`).join(" · ")}</small>)}
-          <small className="muted">Connecteur Edge : « Envoyer dans Edge » remplit le prompt dans votre Edge déjà connecté (vous cliquez vous-même Envoyer dans la page de l'IA) ; « Récupérer le résultat » relit le même onglet. Sans l'extension, le copier/coller ci-dessous reste disponible, et Milo peut aussi basculer la tâche en API gratuite.</small>
-          <span className="row small">
-            <button className="btn" onClick={() => taskAction(t, "prepare")}>Préparer l'envoi</button>
-            <button className="btn" onClick={() => copyPrompt(t)}>Copier le prompt</button>
-            <button className="btn" onClick={() => taskAction(t, "sent")}>J'ai envoyé</button>
-            <button className="btn" onClick={() => taskAction(t, "fetch")}>Va chercher le résultat</button>
-          </span>
+          <small className="muted">Connecteur Edge : « Envoyer dans Edge » remplit le prompt dans ton Edge déjà connecté (tu cliques toi-même Envoyer dans la page de l'IA) ; « Récupérer le résultat dans Edge » relit le même onglet Edge, là où la conversation a eu lieu.</small>
+          <details open={!edgeConnected(t)}>
+            <summary className="muted small">Secours : navigateur interne de Milo / copier-coller</summary>
+            <small className="muted">Secours seulement, si Edge ne marche pas : ces boutons ouvrent le
+              navigateur interne de Milo, où tu n'es pas forcément connecté et où la conversation
+              Edge n'est pas. Le chemin normal, c'est Edge ci-dessus.</small>
+            <span className="row small">
+              <button className="btn" onClick={() => copyPrompt(t)}>Copier le prompt</button>
+              <button className="btn" onClick={() => taskAction(t, "prepare")}>Secours : préparer l'envoi (navigateur interne)</button>
+              <button className="btn" onClick={() => taskAction(t, "sent")}>J'ai envoyé</button>
+              <button className="btn" onClick={() => taskAction(t, "fetch")}>Secours : va chercher le résultat (navigateur interne)</button>
+            </span>
+          </details>
           <label>Prompt exact préparé par Milo
             <textarea className="input" rows={5} readOnly value={prompts[t.id] ?? t.prompt ?? ""}
               placeholder="Cliquez « Préparer l'envoi » pour voir le prompt exact." /></label>
@@ -319,6 +336,12 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
       {t.status && <small className="muted">État : {t.status}{t.error ? ` — ${t.error}` : ""}</small>}
       {t.result && <details open={inProject}><summary>Résultat de {PROVIDER_LABELS[t.provider] || t.provider || "l'IA"}</summary>
         <Markdown text={t.result} /></details>}
+      {inProject && cur && t.result && <span className="row small">
+        <button className="btn" onClick={() => {
+          if (window.confirm("Supprimer ce résultat et recommencer cette tâche ? Le résultat final sera réassemblé sans ce morceau."))
+            taskAction(t, "delete-result");
+        }}>Supprimer ce résultat et recommencer</button>
+      </span>}
       {inProject && cur && t.result && <span className="row small">
         <span className="muted">C'était bien ?</span>
         <button className="link" onClick={() => giveFeedback(t, "bien")}>Bien{t.feedback === "bien" ? " ✓" : ""}</button>
