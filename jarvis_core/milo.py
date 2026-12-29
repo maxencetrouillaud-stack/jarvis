@@ -24,6 +24,7 @@ Tailscale. Le serveur distant est désactivé par défaut et lié à 127.0.0.1 p
 défaut : il n'est jamais exposé publiquement sans réglage explicite.
 """
 import base64
+import hashlib
 import json
 import mimetypes
 import re
@@ -281,6 +282,36 @@ def _parse_plan(raw):
     return tasks or None
 
 
+_HTML_FENCE = re.compile(r"```(?:html|htm)\s*\n(.*?)```", re.IGNORECASE | re.DOTALL)
+_HTML_DOC = re.compile(r"(<!doctype\s+html.*?</html\s*>|<html[\s>].*?</html\s*>)",
+                       re.IGNORECASE | re.DOTALL)
+
+
+def extract_html_documents(text):
+    """Pages HTML complètes contenues dans une réponse d'IA.
+
+    Cherche d'abord les blocs ```html, puis un document complet
+    (<!doctype html>…</html> ou <html>…</html>) hors bloc. Les fragments
+    sans balise html fermante sont ignorés : l'aperçu vivant ne montre que
+    des sites entiers. Renvoie la liste des documents, sans doublon.
+    """
+    docs, seen = [], set()
+    for candidate in _HTML_FENCE.findall(text or ""):
+        m = _HTML_DOC.search(candidate)
+        doc = (m.group(1) if m else candidate).strip()
+        if "</html" not in doc.lower():
+            continue
+        key = hashlib.sha256(doc.encode("utf-8")).hexdigest()
+        if key not in seen:
+            seen.add(key)
+            docs.append(doc)
+    if not docs:
+        m = _HTML_DOC.search(text or "")
+        if m:
+            docs.append(m.group(1).strip())
+    return docs
+
+
 class Milo:
     """Moteur chef de projet : planification locale, répartition, budgets, exécution.
 
@@ -482,7 +513,31 @@ class Milo:
             if t.get("result"):
                 (ws / f"{t['id']}-{t['type']}.md").write_text(
                     f"# {t['title']}\n\n{t['result']}\n", encoding="utf-8")
+        # Sites produits par les IA : chaque page HTML complète devient un
+        # vrai fichier de l'espace projet (index.html, puis site-2.html…),
+        # listé et prévisualisable dans la vue globale. Un fichier existant
+        # différent n'est jamais écrasé : on écrit à côté, sous un autre nom.
+        site_no = 0
+        for t in project["tasks"]:
+            for doc in extract_html_documents(t.get("result") or ""):
+                site_no += 1
+                preferred = "index.html" if site_no == 1 else f"site-{site_no}.html"
+                self._write_html_file(ws, preferred, doc)
         (ws / "resume.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    @staticmethod
+    def _write_html_file(ws, preferred, content):
+        """Écrit un site dans l'espace projet sans écraser un fichier différent."""
+        stem, suffix = Path(preferred).stem, Path(preferred).suffix
+        for n in range(1, 100):
+            name = preferred if n == 1 else f"{stem}-{n}{suffix}"
+            target = ws / name
+            if not target.exists():
+                target.write_text(content, encoding="utf-8")
+                return name
+            if target.read_text(encoding="utf-8", errors="replace") == content:
+                return name
+        return None
 
     # ------------------------------------------------------------------ vue globale
     # Tout ce que les IA produisent est regroupé dans l'espace du projet
@@ -580,7 +635,9 @@ class Milo:
             if len(rel.parts) > 4:
                 continue
             ext = p.suffix.lower()
-            kind = "image" if ext in self.IMAGE_EXTS else "texte" if ext in self.TEXT_EXTS else "fichier"
+            kind = ("image" if ext in self.IMAGE_EXTS
+                    else "site" if ext in (".html", ".htm")
+                    else "texte" if ext in self.TEXT_EXTS else "fichier")
             st = p.stat()
             files.append({"name": p.name, "path": rel.as_posix(), "kind": kind,
                           "bytes": st.st_size, "modified": st.st_mtime})
@@ -600,10 +657,48 @@ class Milo:
         detail = dict(project)
         detail["progress"] = self._progress(project.get("tasks"))
         detail["files"] = self.project_files(project["id"])
+        detail["html_previews"] = self.html_previews(project)
         resume = self._workspace(project["id"]) / "resume.md"
         detail["resume"] = (resume.read_text(encoding="utf-8", errors="replace")[:50000]
                             if resume.is_file() else "")
         return detail
+
+    def html_previews(self, project):
+        """Sites à montrer dans l'aperçu vivant du détail du projet.
+
+        D'abord les fichiers .html de l'espace projet, puis les pages HTML
+        complètes trouvées dans les réponses des IA (projets terminés avant
+        l'enregistrement automatique des sites). Sans doublon de contenu.
+        Le HTML voyage comme donnée : l'interface l'affiche dans une iframe
+        sandboxée, jamais dans son propre contexte.
+        """
+        out, seen = [], set()
+        ws = self._workspace(project["id"])
+        if ws and ws.is_dir():
+            for f in self.project_files(project["id"]):
+                if f["kind"] != "site" or len(out) >= 10:
+                    continue
+                try:
+                    content = (ws / f["path"]).read_text(
+                        encoding="utf-8", errors="replace")[:200000]
+                except OSError:
+                    continue
+                key = hashlib.sha256(content.encode("utf-8")).hexdigest()
+                if content.strip() and key not in seen:
+                    seen.add(key)
+                    out.append({"name": f["path"], "source": "fichier du projet",
+                                "content": content})
+        for t in project.get("tasks") or []:
+            for doc in extract_html_documents(t.get("result") or ""):
+                if len(out) >= 10:
+                    break
+                key = hashlib.sha256(doc.encode("utf-8")).hexdigest()
+                if key not in seen:
+                    seen.add(key)
+                    out.append({"name": "index.html" if not out else f"site-{len(out) + 1}.html",
+                                "source": f"réponse de {t.get('provider') or 'l’IA'}",
+                                "content": doc[:200000]})
+        return out
 
     def project_file(self, pid, relpath):
         """Aperçu en lecture seule d'un fichier du projet, chemin strictement protégé.
