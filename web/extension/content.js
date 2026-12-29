@@ -128,8 +128,15 @@
       return { ok: false, message: "Réponse pas encore prête ou introuvable dans cet onglet : " +
         "vérifiez que la réponse est affichée, ou collez-la vous-même dans Milo." };
     }
-    return { ok: true, result: text.slice(0, 200000),
-             message: "Dernière réponse visible récupérée dans Edge." };
+    // Plafond énorme aligné sur Milo (1 000 000 de caractères, jamais
+    // atteint en usage normal) : au-delà, on le dit (truncated) au lieu
+    // de couper en silence un code complet.
+    const MAX = 1000000;
+    return { ok: true, result: text.slice(0, MAX),
+             result_chars: text.length, truncated: text.length > MAX,
+             message: text.length > MAX
+               ? "Réponse trop longue, coupée : demande à l'IA une version plus courte ou en plusieurs morceaux."
+               : "Dernière réponse visible récupérée dans Edge." };
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

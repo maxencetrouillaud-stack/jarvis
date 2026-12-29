@@ -202,7 +202,7 @@ l'ouverture de packs). Journal des exécutions, pause et suppression. Pour
 une action dans un compte ou un jeu, Milo prépare et demande votre
 confirmation ; il ne clique jamais à votre place et ne dépense rien.
 
-### Accès distant (Muse → Milo) et Milo mobile (1.9.7)
+### Accès distant (Muse → Milo) et Milo mobile (1.9.7, réponses longues en 1.9.8)
 
 Réglages → « Accès distant (Muse → Milo) » : activez, générez le jeton
 (affiché une seule fois, à coller uniquement dans le formulaire sécurisé de
@@ -225,6 +225,15 @@ direct, résultat final lisible, historique des ordres envoyés depuis le
 mobile, lecture vocale des réponses en option. Pas d'appel vocal temps
 réel en v1. Garde d'hôte/origine : local et `*.ts.net` uniquement, rien
 d'exposé sur Internet, l'interface locale (8775) n'est jamais servie.
+
+Depuis la 1.9.8, les réponses récupérées dans Edge sont gardées entières
+(plafond énorme de 1 000 000 de caractères, jamais atteint en usage
+normal, longueur annoncée dans le statut distant). Une réponse encore
+plus longue est refusée avec le message
+« réponse trop longue, coupée » au lieu d'être tronquée en silence, et un
+HTML incomplet (pas de `</html>`) est signalé dans le résultat final au
+lieu d'être présenté comme un site jouable. Après la mise à jour,
+rechargez l'extension dans `edge://extensions`.
 
 ## Chat, voix et mémoire
 

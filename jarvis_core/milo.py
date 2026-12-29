@@ -409,6 +409,16 @@ def _parse_plan(raw):
     return tasks or None
 
 
+# Plafond de lecture/stockage d'une réponse d'IA (Edge, collée, API).
+# Bug réel du test vélo (ordre 8ac5575438f6) : Gemini et Qwen arrivaient
+# coupés à 4 000 caractères dans le statut distant, et le HTML assemblé
+# était incomplet. Demande de Maxence : « illimité ou un truc énorme de
+# façon que je l'atteigne jamais ». Donc 1 000 000 de caractères : garde
+# technique anti-abus seulement, jamais atteinte en usage normal. Au-delà,
+# on refuse en le disant, jamais de troncature silencieuse.
+RESULT_MAX_CHARS = 1000000
+ORDER_RESULT_MAX_CHARS = 1000000
+
 _HTML_FENCE = re.compile(r"```(?:html|htm)\s*\n(.*?)```", re.IGNORECASE | re.DOTALL)
 _HTML_DOC = re.compile(r"(<!doctype\s+html.*?</html\s*>|<html[\s>].*?</html\s*>)",
                        re.IGNORECASE | re.DOTALL)
@@ -437,6 +447,24 @@ def extract_html_documents(text):
         if m:
             docs.append(m.group(1).strip())
     return docs
+
+
+def has_incomplete_html(text):
+    """Vrai si la réponse contient du HTML commencé mais pas terminé
+    (bloc ```html ou <html> sans </html>) : site coupé, pas jouable."""
+    text = text or ""
+    for candidate in _HTML_FENCE.findall(text):
+        low = candidate.lower()
+        if ("<html" in low or "<!doctype" in low or "<body" in low
+                or "<script" in low) and "</html" not in low:
+            return True
+    low = text.lower()
+    if ("<!doctype" in low or "<html" in low) and "</html" not in low:
+        return True
+    # Bloc de code jamais fermé après un début de page HTML.
+    if "```html" in low and "</html" not in low:
+        return True
+    return False
 
 
 class Milo:
@@ -927,7 +955,13 @@ class Milo:
                 result = f"Fichier importé depuis la page IA : {saved}"
         if len(result) < 1:
             raise ValueError("Collez le résultat de l'IA (texte ou code), ou importez un fichier.")
-        task["result"] = result[:200000]
+        if len(result) > RESULT_MAX_CHARS:
+            raise ValueError(
+                f"Réponse trop longue ({len(result)} caractères, maximum "
+                f"{RESULT_MAX_CHARS}) : elle serait coupée, donc Milo ne la "
+                "valide pas comme complète. Demande à l'IA une version plus "
+                "courte ou en plusieurs morceaux, puis réessaie.")
+        task["result"] = result
         task["status"] = "terminée"
         task["manual_status"] = "résultat reçu"
         task["cost_usd"] = 0.0
@@ -1099,9 +1133,13 @@ class Milo:
 
     def edge_result(self, command_id, payload):
         payload = payload if isinstance(payload, dict) else {}
+        raw_result = str(payload.get("result") or "")
         result = {"ok": bool(payload.get("ok")),
                   "message": str(payload.get("message") or "")[:500],
-                  "result": str(payload.get("result") or "")[:200000],
+                  "result": raw_result,
+                  "result_chars": len(raw_result),
+                  "truncated": bool(payload.get("truncated"))
+                  or len(raw_result) > RESULT_MAX_CHARS,
                   "tab_url": str(payload.get("tab_url") or "")[:500],
                   "tab_id": payload.get("tab_id") if isinstance(payload.get("tab_id"), int) else None,
                   "profile_id": self._clean_profile_id(payload.get("profile_id")),
@@ -1220,13 +1258,22 @@ class Milo:
         # tâche avec un bout. Une vraie réponse courte peut toujours être
         # collée à la main dans Milo.
         fragment = bool(out["ok"]) and 0 < len(result) < 350
-        if not out["ok"] or not result or fragment:
+        too_long = bool(out["ok"]) and (out.get("truncated")
+                                        or len(result) > RESULT_MAX_CHARS)
+        if not out["ok"] or not result or fragment or too_long:
             project = self.get(pid)
             task = self._find_task(project, task_id)
             task["manual_status"] = "clique Récupérer le résultat"
             task["status"] = "clique Récupérer le résultat"
             message = out["message"] or ""
-            if fragment:
+            if too_long:
+                message = (f"Réponse trop longue, coupée : l'IA a écrit plus de "
+                           f"{RESULT_MAX_CHARS} caractères dans Edge, Milo ne la "
+                           "valide pas comme complète. Demande à l'IA une version "
+                           "plus courte ou en plusieurs morceaux, puis clique à "
+                           "nouveau « Récupérer le résultat dans Edge », ou colle "
+                           "la réponse toi-même dans Milo.")
+            elif fragment:
                 message = (f"Réponse pas encore prête ou fragment trop court "
                            f"({len(result)} caractères lus dans Edge) : attends la fin "
                            "de la réponse de l'IA, puis clique à nouveau "
@@ -2036,7 +2083,7 @@ class Milo:
         prompt = (f"Projet : {project['idea'][:500]}\nAssemble ces morceaux HTML en UNE page "
                   "HTML complète et fonctionnelle (<!doctype html>…</html>), CSS et JavaScript "
                   "intégrés, sans aucune ressource réseau. Réponds uniquement par le code HTML.\n\n"
-                  + "\n\n".join(fragments)[:12000])
+                  + "\n\n".join(fragments)[:ORDER_RESULT_MAX_CHARS])
         for pid in order:
             for model in avail.get(pid, [])[:1]:
                 try:
@@ -2076,6 +2123,8 @@ class Milo:
                 uri = f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
             images.append({"name": f["name"], "path": f"assets/{f['name']}", "uri": uri})
         candidates = self._html_candidates(project)
+        incomplete_html = [t["title"] for t in done
+                           if has_incomplete_html(t.get("result") or "")]
         assembled_by = "Milo, en local (règles, sans token)"
         missing = [t["title"] for t in project.get("tasks") or []
                    if not str(t.get("status", "")).startswith("terminée")]
@@ -2148,16 +2197,27 @@ class Milo:
             f"({', '.join(sources)}). Le fichier à ouvrir est `index.html`"
             + (" (document : `resultat.md`).\n" if kind == "document" else ".\n")
             + "Les morceaux d'origine restent dans le dossier du projet et dans le détail Milo.\n"
-            + (f"\nAttention, projet incomplet : il manque {', '.join(missing)}.\n" if missing else ""),
+            + (f"\nAttention, projet incomplet : il manque {', '.join(missing)}.\n" if missing else "")
+            + (f"\nAttention, HTML incomplet (pas de </html>) dans : "
+               f"{', '.join(incomplete_html)}. Le site assemblé peut être "
+               "cassé ou pas jouable : relance cette tâche ou demande à "
+               "l'IA le code complet.\n" if incomplete_html else ""),
             encoding="utf-8")
-        status = "assemblé (partiel)" if missing else "assemblé"
+        status = ("assemblé (incomplet)" if incomplete_html
+                  else "assemblé (partiel)" if missing else "assemblé")
         message = (f"Résultat final assemblé par Milo à partir de {len(done)} morceau(x) des IA : "
                    "il s'ouvre à droite de l'écran."
-                   + (f" Attention, il manque : {', '.join(missing)}." if missing else ""))
+                   + (f" Attention, il manque : {', '.join(missing)}." if missing else "")
+                   + (f" Attention, HTML incomplet (pas de </html>) dans : "
+                      f"{', '.join(incomplete_html)} : le site peut être cassé "
+                      "ou pas jouable, ce n'est pas un site final complet. "
+                      "Relance cette tâche pour récupérer le code entier."
+                      if incomplete_html else ""))
         return {"status": status, "kind": kind, "path": path,
                 "preview_path": "resultat/index.html", "message": message,
                 "sources": sources, "assembled_by": assembled_by, "cost_usd": 0.0,
-                "missing": missing, "assembled_at": time.time()}
+                "missing": missing, "incomplete_html": incomplete_html,
+                "assembled_at": time.time()}
 
     def _assemble(self, project, complete=None):
         """Étape d'assemblage après les tâches. Ne refait rien si les morceaux
@@ -2949,7 +3009,7 @@ class Milo:
         except ValueError:
             return ""
         if target.is_file() and target.suffix.lower() in (".md", ".txt"):
-            return target.read_text(encoding="utf-8", errors="replace")[:20000]
+            return target.read_text(encoding="utf-8", errors="replace")[:ORDER_RESULT_MAX_CHARS]
         return ""
 
     def order_status(self, oid):
@@ -2970,7 +3030,11 @@ class Milo:
                            "provider": t["provider"], "model": t["model"],
                            "channel": t.get("channel", "api"),
                            "manual_status": t.get("manual_status", ""),
-                           "result": t.get("result", "")[:4000]} for t in p["tasks"]]}
+                           "result": (t.get("result") or "")[:ORDER_RESULT_MAX_CHARS],
+                           "result_chars": len(t.get("result") or ""),
+                           "result_truncated": len(t.get("result") or "")
+                           > ORDER_RESULT_MAX_CHARS}
+                          for t in p["tasks"]]}
 
 
 def make_remote_handler(milo: Milo):
