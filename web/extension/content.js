@@ -20,7 +20,8 @@
       composer: ['#prompt-textarea', 'div[contenteditable="true"][data-virtualkeyboard]',
                  'form div[contenteditable="true"]', 'textarea'],
       answer: ['[data-message-author-role="assistant"]', 'article[data-testid^="conversation-turn"]'],
-      stop: ['button[data-testid="stop-button"]', 'button[aria-label*="Stop" i]'],
+      stop: ['button[data-testid="stop-button"]', 'button[aria-label*="Stop" i]',
+             'button[aria-label*="Arrêter" i]', 'button[aria-label*="Interrompre" i]'],
     },
     gemini: {
       composer: ['rich-textarea div[contenteditable="true"]', '.ql-editor[contenteditable="true"]',
@@ -47,16 +48,20 @@
     return null;
   };
   const lastVisibleText = (selectors) => {
-    let best = "";
+    // Bloc assistant complet : parmi les derniers blocs, le plus long.
+    // (ChatGPT peut afficher un fragment court après le vrai bloc, ou
+    // découper sa réponse : prendre aveuglément le dernier donnait un
+    // bout de 278 caractères au lieu de la proposition complète.)
     for (const sel of selectors || []) {
       const els = [...document.querySelectorAll(sel)].filter(visible);
-      if (els.length) {
-        const text = (els[els.length - 1].innerText || "").trim();
-        if (text) { best = text; break; }
-      }
+      if (!els.length) continue;
+      const texts = els.slice(-3)
+        .map((e) => (e.innerText || "").trim()).filter(Boolean);
+      if (texts.length) return texts.reduce((a, b) => (b.length > a.length ? b : a));
     }
-    return best;
+    return "";
   };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function fillComposer(provider, prompt) {
     const site = SITES[provider] || {};
@@ -91,13 +96,23 @@
       "Envoyer dans la page de l'IA. Milo n'envoie rien tout seul." };
   }
 
-  function readAnswer(provider, prompt) {
+  async function readAnswer(provider, prompt) {
     const site = SITES[provider] || {};
+    // Attendre la vraie fin de génération : bouton Stop disparu ET texte
+    // stable entre deux lectures. Sinon on capture un fragment en cours.
+    let text = "", stable = 0;
+    const deadline = Date.now() + 12000;
+    while (Date.now() < deadline) {
+      if (firstVisible(site.stop)) { stable = 0; await sleep(600); continue; }
+      const now = lastVisibleText(site.answer);
+      if (now && now === text) { stable += 1; if (stable >= 2) break; }
+      else { text = now; stable = 0; }
+      await sleep(600);
+    }
     if (firstVisible(site.stop)) {
       return { ok: false, message: "Réponse pas encore prête : l'IA est encore en train de répondre. " +
-        "Attendez la fin, puis cliquez à nouveau « Récupérer le résultat »." };
+        "Attends la fin, puis clique à nouveau « Récupérer le résultat dans Edge »." };
     }
-    let text = lastVisibleText(site.answer);
     if (!text) {
       // Repli prudent : dernier bloc de texte substantiel de la zone principale,
       // jamais tout l'historique ni les autres onglets.
@@ -120,7 +135,10 @@
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     try {
       if (msg?.type === "milo-fill") sendResponse(fillComposer(msg.provider, String(msg.prompt || "")));
-      else if (msg?.type === "milo-fetch") sendResponse(readAnswer(msg.provider, String(msg.prompt || "")));
+      else if (msg?.type === "milo-fetch") {
+        readAnswer(msg.provider, String(msg.prompt || "")).then(sendResponse);
+        return true; // réponse asynchrone : on attend la fin de génération
+      }
       else sendResponse({ ok: false, message: "Commande inconnue." });
     } catch (e) {
       sendResponse({ ok: false, message: "Erreur dans la page de l'IA : " + (e?.message || e) +

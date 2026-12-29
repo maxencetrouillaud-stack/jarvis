@@ -970,7 +970,8 @@ class MiloAiPagesImportTest(unittest.TestCase):
         self.assertIn("import_summary", detail)
         self.assertTrue(detail["tasks"])
         ui = (Path(__file__).resolve().parent.parent / "ui/milo.tsx").read_text(encoding="utf-8")
-        for label in ("Préparer l'envoi", "Copier le prompt", "Va chercher le résultat",
+        for label in ("Secours : navigateur interne de Milo", "Copier le prompt",
+                      "Récupérer le résultat dans Edge",
                       "Coller le résultat", "Importer un projet commencé"):
             self.assertIn(label, ui)
 
@@ -1190,7 +1191,7 @@ class MiloEdgeConnectorTest(unittest.TestCase):
             seen.append(command)
             self.assertEqual(command["action"], "fetch")
             return {"ok": True, "result": "Revue de Claude via Edge : tout est cohérent, "
-                    "voici la version finale vérifiée et complète."}
+                    "voici la version finale vérifiée et complète." + " Détail vérifié point par point, tâche par tâche." * 10}
         ext = self._fake_extension([fill_reply, fetch_reply])
         out = self.milo.edge_send_task(self.pid, self.tid)
         self.assertIn("cliquez vous-même Envoyer", out["message"])
@@ -1268,8 +1269,81 @@ class MiloEdgeConnectorTest(unittest.TestCase):
             self.assertIn(label, browser_ui)
         milo_ui = (root / "ui/milo.tsx").read_text(encoding="utf-8")
         self.assertIn("Envoyer dans Edge", milo_ui)
-        self.assertIn("Récupérer le résultat", milo_ui)
+        self.assertIn("Récupérer le résultat dans Edge", milo_ui)
         self.assertIn("Copier le prompt", milo_ui)  # repli manuel toujours là
+
+
+    def test_edge_is_the_only_primary_path_internal_browser_is_backup(self):
+        # Bug réel (test Edge de Maxence) : « Va chercher le résultat »
+        # ouvrait le navigateur interne de Milo, où la conversation Edge
+        # n'est pas. Edge connecté = un seul bouton principal de
+        # récupération, qui lit l'onglet Edge via l'extension ; le flux
+        # interne est un secours replié, jamais principal.
+        root = Path(__file__).resolve().parent.parent
+        ui = (root / "ui/milo.tsx").read_text(encoding="utf-8")
+        self.assertIn("Récupérer le résultat dans Edge</button>", ui)
+        self.assertIn('className="btn primary" disabled={!edgeConnected(t)}', ui)
+        self.assertIn("Secours : navigateur interne de Milo / copier-coller", ui)
+        self.assertIn("Secours : va chercher le résultat (navigateur interne)", ui)
+        self.assertIn("Secours : préparer l'envoi (navigateur interne)", ui)
+        # L'ancien bouton principal a disparu, pour toutes les IA.
+        self.assertNotIn('>Va chercher le résultat</button>', ui)
+        self.assertNotIn(">Préparer l'envoi</button>", ui)
+        # Edge non connecté : message clair, pas d'ouverture surprise.
+        self.assertIn("Connecteur Edge pas connecté", ui)
+        self.assertIn("Milo n'ouvrira pas son navigateur interne tout seul", ui)
+        # Le secours replié vient après le bouton principal Edge.
+        self.assertLess(ui.index("Récupérer le résultat dans Edge</button>"),
+                        ui.index("Secours : navigateur interne de Milo"))
+        # Backend : l'état connecté arrive à l'UI par compte, pour les
+        # 4 IA Edge (Gemini, ChatGPT, Qwen, Claude).
+        self.milo.edge_token(create=True)
+        self.milo.edge_poll(0)
+        detail = self.milo.project_detail(self.pid)
+        task = [t for t in detail["tasks"] if t["id"] == self.tid][0]
+        self.assertTrue(any(a["connected"] for a in task["accounts"]))
+        for provider in ("gemini", "openai", "qwen", "anthropic"):
+            accs = [a for a in self.milo.ai_accounts()
+                    if a["provider"] == provider and a["is_default"]]
+            self.assertTrue(accs and accs[0]["connected"], provider)
+
+
+    def test_fragment_too_short_refused_and_delete_result(self):
+        # Bug réel : lecture ChatGPT de 278 caractères (fragment) avait
+        # terminé la tâche. Milo refuse et demande de réessayer.
+        self.milo.edge_token(create=True)
+        fragment = "Attention : les bibliothèques 3D peuvent nécessiter Internet. " * 4
+        self.assertLess(len(fragment), 350)
+        ext = self._fake_extension([
+            lambda c: {"ok": True, "result": fragment}])
+        with self.assertRaisesRegex(ValueError, "fragment trop court"):
+            self.milo.edge_fetch_task(self.pid, self.tid)
+        ext.join(5)
+        task = [t for t in self.milo.get(self.pid)["tasks"] if t["id"] == self.tid][0]
+        self.assertNotEqual(task["status"], "terminée")
+        self.assertEqual(task["manual_status"], "clique Récupérer le résultat")
+        # Lecture robuste côté extension : attente fin de génération,
+        # stabilité du texte, bloc le plus long, Stop en français.
+        root = Path(__file__).resolve().parent.parent
+        content = (root / "web/extension/content.js").read_text(encoding="utf-8")
+        for needle in ("stable", "Arrêter", "slice(-3)", "readAnswer(msg.provider"):
+            self.assertIn(needle, content)
+        # Supprimer un résultat pas bon et recommencer.
+        self.milo.submit_task_result(self.pid, self.tid, fragment)
+        task = [t for t in self.milo.get(self.pid)["tasks"] if t["id"] == self.tid][0]
+        self.assertEqual(task["status"], "terminée")
+        project = self.milo.delete_task_result(self.pid, self.tid)
+        task = [t for t in project["tasks"] if t["id"] == self.tid][0]
+        self.assertEqual(task["result"], "")
+        self.assertEqual(task["status"], "à envoyer")
+        self.assertEqual(task["manual_status"], "à envoyer")
+        self.assertNotIn("bibliothèques 3D",
+                         json.dumps(project.get("final") or {}))
+        with self.assertRaisesRegex(ValueError, "pas encore de résultat"):
+            self.milo.delete_task_result(self.pid, self.tid)
+        ui = (root / "ui/milo.tsx").read_text(encoding="utf-8")
+        self.assertIn("Supprimer ce résultat et recommencer", ui)
+        self.assertIn("window.confirm", ui)
 
 
 class MiloEdgeRouting195Test(unittest.TestCase):
@@ -1372,7 +1446,7 @@ class MiloEdgeRouting195Test(unittest.TestCase):
                        "message": "rempli"},
             lambda c: {"ok": True, "tab_url": "https://claude.ai/chat/abc", "tab_id": 42,
                        "result": "Revue de Claude via Edge : tout est cohérent, "
-                                 "voici la version finale vérifiée et complète."},
+                                 "voici la version finale vérifiée et complète." + " Détail vérifié point par point, tâche par tâche." * 10},
         ])
         out = self.milo.edge_send_task(project["id"], review["id"])
         self.assertIn("en attente de ton clic Envoyer dans Edge", out["message"])
@@ -1536,7 +1610,7 @@ class MiloSecondAccount196Test(unittest.TestCase):
             lambda c: {"ok": True, "tab_url": "https://claude.ai/chat/sec",
                        "tab_id": 9, "profile_id": "profil-secondaire",
                        "result": "Revue du compte secondaire : tout est cohérent, "
-                                 "voici la version finale complète et vérifiée."},
+                                 "voici la version finale complète et vérifiée." + " Détail vérifié point par point, tâche par tâche." * 10},
         ])
         self.milo.edge_send_task(self.pid, self.review["id"], secondary["id"])
         out = self.milo.edge_fetch_task(self.pid, self.review["id"])
@@ -1623,5 +1697,110 @@ class MiloSecondAccount196Test(unittest.TestCase):
         self.assertNotIn(".click()", content)  # jamais d'envoi automatique
         manifest = json.loads((root / "web/extension/manifest.json")
                               .read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "1.9.6")
+        self.assertEqual(manifest["version"], "1.9.7")
         self.assertNotIn("cookies", manifest["permissions"])
+
+
+class MiloMobile197Test(unittest.TestCase):
+    """1.9.7 : Milo mobile, chatbot PWA sur le téléphone, via Tailscale."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name)
+        self.settings = Settings(home / "settings.json")
+        self.keys = SecretStore(home / "keys.json")
+        self.milo = Milo(self.settings, self.keys, FakeBrain(FREE_MODELS), home)
+        self.token = self.milo.remote_token(create=True)
+        self.httpd = serve_remote(self.milo, "127.0.0.1", 0)
+        self.port = self.httpd.server_address[1]
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.tmp.cleanup()
+
+    def call(self, method, path, body=None, auth=None, headers=None):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{path}", method=method,
+            data=json.dumps(body).encode() if body is not None else None,
+            headers={"Content-Type": "application/json",
+                     **({"Authorization": f"Bearer {auth}"} if auth else {}),
+                     **(headers or {})})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                raw = r.read()
+                return r.status, raw, dict(r.headers)
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), dict(e.headers)
+
+    def jcall(self, *a, **kw):
+        code, raw, _ = self.call(*a, **kw)
+        return code, json.loads(raw)
+
+    def test_mobile_shell_pwa_without_token(self):
+        code, raw, headers = self.call("GET", "/milo/mobile/")
+        self.assertEqual(code, 200)
+        html = raw.decode("utf-8")
+        for label in ("Milo mobile", "manifest.webmanifest", "SpeechRecognition",
+                       "milo-mobile-token", "Ajouter à l'écran d'accueil",
+                       "speechSynthesis"):
+            self.assertIn(label, html)
+        self.assertNotIn(self.token, html)
+        self.assertIn("frame-ancestors 'none'", headers.get("Content-Security-Policy", ""))
+        code, raw, _ = self.call("GET", "/milo/mobile/manifest.webmanifest")
+        manifest = json.loads(raw)
+        self.assertEqual((code, manifest["display"], manifest["start_url"]),
+                         (200, "standalone", "/milo/mobile/"))
+        code, raw, _ = self.call("GET", "/milo/mobile/sw.js")
+        self.assertEqual(code, 200)
+        self.assertIn("/milo/orders", raw.decode())  # jamais l'API en cache
+
+    def test_mobile_orders_history_status_and_chat(self):
+        self.assertEqual(self.jcall("GET", "/milo/orders")[0], 401)
+        self.assertEqual(self.jcall("GET", "/milo/orders", auth="faux")[0], 401)
+        code, order = self.jcall("POST", "/milo/orders",
+                                 {"idea": "Crée une application de suivi",
+                                  "source": "mobile"}, auth=self.token)
+        self.assertEqual(code, 201)
+        code, listing = self.jcall("GET", "/milo/orders?limit=5", auth=self.token)
+        self.assertEqual(code, 200)
+        self.assertEqual([o["order_id"] for o in listing["orders"]],
+                         [order["order_id"]])
+        self.assertEqual(listing["orders"][0]["source"], "mobile")
+        code, status = self.jcall("GET", f"/milo/orders/{order['order_id']}",
+                                  auth=self.token)
+        self.assertEqual(code, 200)
+        for key in ("progress", "final_text", "chat", "tasks"):
+            self.assertIn(key, status)
+        code, status = self.jcall("POST", f"/milo/orders/{order['order_id']}/chat",
+                                  {"text": "Ajoute un bouton bleu"}, auth=self.token)
+        self.assertEqual(code, 200)
+        self.assertTrue(any("bouton bleu" in c["text"] for c in status["chat"]))
+        self.assertEqual(self.jcall("POST", "/milo/orders/inconnu/chat",
+                                    {"text": "salut"}, auth=self.token)[0], 404)
+
+    def test_mobile_host_and_origin_guard(self):
+        code, body = self.jcall("GET", "/milo/orders", auth=self.token,
+                                headers={"Host": "evil.example.com"})
+        self.assertEqual(code, 403)
+        self.assertIn("Tailscale", body["error"])
+        code, _ = self.jcall("GET", "/milo/orders", auth=self.token,
+                             headers={"Origin": "https://evil.example.com"})
+        self.assertEqual(code, 403)
+        code, _ = self.jcall("GET", "/milo/health",
+                             headers={"Host": "pcmaxou.tail7248ef.ts.net"})
+        self.assertEqual(code, 200)
+        # L'interface locale n'est jamais servie par le pont distant.
+        self.assertEqual(self.jcall("GET", "/", auth=self.token)[0], 404)
+        self.assertEqual(self.jcall("GET", "/api/milo/projects",
+                                    auth=self.token)[0], 404)
+
+    def test_mobile_notice_and_version(self):
+        root = Path(__file__).resolve().parent.parent
+        panels = (root / "ui/panels.tsx").read_text(encoding="utf-8")
+        for label in ("Milo mobile", "Ajouter à l'écran d'accueil", "Tailscale"):
+            self.assertIn(label, panels)
+        readme = (root / "README.md").read_text(encoding="utf-8")
+        self.assertIn("Milo mobile", readme)
+        self.assertIn("/milo/mobile/", readme)
+        from jarvis_core import __version__
+        self.assertEqual(__version__, "1.9.7")

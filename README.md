@@ -105,10 +105,12 @@ même refuser dans la fenêtre visible ; dans ce cas le secours reste
 résultat revient alors par collage). Aucun drapeau furtif ni protection
 désactivée : Milo ne cache pas ce qu'il est. Vous vous connectez une fois à chaque compte, la session reste sur
 votre PC ; Milo ne voit ni ne stocke aucun mot de passe. Pour chaque tâche, Milo prépare le
-prompt exact (« Préparer l'envoi », « Copier le prompt »), vous collez et
-envoyez vous-même, puis « Va chercher le résultat » rouvre la page et la zone
-de collage : vous collez la réponse, la tâche passe terminée et l'assemblage
-se met à jour. Aucun envoi automatique dans vos comptes. En mode gratuit,
+prompt exact, vous collez et envoyez vous-même, puis vous collez la réponse
+dans Milo : la tâche passe terminée et l'assemblage se met à jour. Sur une
+tâche, le chemin principal est Edge (« Envoyer dans Edge » puis
+« Récupérer le résultat dans Edge ») ; l'ancien flux navigateur interne est
+relégué en secours replié (« Secours : navigateur interne de Milo »), car la
+conversation n'y est pas. Aucun envoi automatique dans vos comptes. En mode gratuit,
 les pages Claude/ChatGPT permettent d'utiliser vos comptes sans crédits API.
 
 ### Connecteur Edge (1.9.4, répartition en 1.9.5, deuxième compte en 1.9.6)
@@ -144,7 +146,7 @@ active l'onglet de l'IA dans votre Edge déjà connecté et remplit le prompt
 préparé — vous relisez et cliquez vous-même **Envoyer** dans la page de
 l'IA, Milo n'envoie jamais rien tout seul (état « en attente de ton clic
 Envoyer dans Edge »). Quand la réponse est affichée,
-**« Récupérer le résultat »** relit le même onglet mémorisé, termine la
+**« Récupérer le résultat dans Edge »** relit le même onglet mémorisé, termine la
 tâche, met l'assemblage à jour et relance les tâches dépendantes. Le pont reste sur ce PC
 (127.0.0.1 uniquement, jeton d'appairage requis, aucune exposition réseau) ;
 l'extension ne connaît que les sites IA connus (Gemini, ChatGPT, Claude,
@@ -177,7 +179,7 @@ compte vit dans un profil Edge distinct :
 Ensuite, sur une tâche Claude en canal Page Edge, deux boutons apparaissent :
 **« Claude principal »** et **« Claude secondaire »**. Cliquez celui que vous
 voulez : Milo remplit le prompt dans le bon profil Edge, vous cliquez
-vous-même Envoyer, puis « Récupérer le résultat » relit le même profil et le
+vous-même Envoyer, puis « Récupérer le résultat dans Edge » relit le même profil et le
 même onglet. Si le profil est fermé ou pas encore relié, Milo le dit en
 français simple et le copier/coller reste disponible.
 
@@ -200,15 +202,29 @@ l'ouverture de packs). Journal des exécutions, pause et suppression. Pour
 une action dans un compte ou un jeu, Milo prépare et demande votre
 confirmation ; il ne clique jamais à votre place et ne dépense rien.
 
-### Accès distant (Muse → Milo)
+### Accès distant (Muse → Milo) et Milo mobile (1.9.7)
 
 Réglages → « Accès distant (Muse → Milo) » : activez, générez le jeton
 (affiché une seule fois, à coller uniquement dans le formulaire sécurisé de
 Muse, jamais dans le chat), redémarrez Milo, puis lancez une fois sur le PC
 `tailscale serve --bg 8766`. Milo écoute uniquement sur 127.0.0.1, port
 8766 ; Tailscale fait le pont, rien n'est exposé sur Internet. Endpoints :
-`GET /milo/health`, `POST /milo/orders`, `GET /milo/orders/<id>`, jeton
+`GET /milo/health`, `GET /milo/mobile/` (coquille PWA), `GET/POST
+`/milo/orders`, `GET /milo/orders/<id>`, `POST /milo/orders/<id>/chat`,
 Bearer exigé pour les ordres. Le PC doit être allumé et Milo lancé.
+
+#### Milo mobile : parler à Milo depuis ton téléphone
+
+Réglages → « Accès distant » → « Milo mobile » pour la notice pas à pas.
+En résumé : Tailscale sur le téléphone avec le même compte, ouvrir
+`https://<nom-du-pc>.tail….ts.net/milo/mobile/`, coller le jeton une seule
+fois (stocké uniquement sur le téléphone, jamais dans l'adresse), puis
+« Ajouter à l'écran d'accueil ». Chat simple en français : bulles, dictée
+au micro si le navigateur la permet (sinon micro du clavier), statut en
+direct, résultat final lisible, historique des ordres envoyés depuis le
+mobile, lecture vocale des réponses en option. Pas d'appel vocal temps
+réel en v1. Garde d'hôte/origine : local et `*.ts.net` uniquement, rien
+d'exposé sur Internet, l'interface locale (8775) n'est jamais servie.
 
 ## Chat, voix et mémoire
 
