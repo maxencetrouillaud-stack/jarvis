@@ -283,7 +283,8 @@ export function BrowserView({ toast, active, openUrl, openSide, askJarvis, goSet
                 <li>Dans Edge, ouvrez <b>edge://extensions</b> et activez <b>Mode développeur</b> (en bas à gauche).</li>
                 <li>Cliquez <b>Charger l'extension décompressée</b> et choisissez le dossier <b>web\extension</b> dans le dossier de Milo{aiPages?.edge?.extension_folder ? <> : <code>{aiPages.edge.extension_folder}</code></> : ""}.</li>
                 <li>Générez le jeton ci-dessous, cliquez l'icône <b>Milo — connecteur Edge</b> dans Edge, collez le jeton, puis <b>Enregistrer et tester</b>.</li>
-                <li>Revenez ici : l'état doit passer à « Connecteur Edge connecté ».</li>
+                <li>Revenez ici : l'état doit passer à « Connecteur Edge connecté ». Ensuite, Milo répartira tout seul vers Claude, ChatGPT, Gemini et Qwen via Edge, selon leurs points forts (réglage « Utiliser les pages Edge en mode gratuit », activé par défaut).</li>
+                <li>Après une mise à jour de Milo, si Milo le demande : sur cette page, cliquez le bouton recharger de l'extension « Milo — connecteur Edge ».</li>
               </ol>
               <span className="row small">
                 <button className="btn" onClick={refreshAiPages}>Vérifier l'état</button>

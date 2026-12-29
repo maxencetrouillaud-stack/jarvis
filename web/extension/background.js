@@ -53,7 +53,16 @@ async function waitTabReady(tabId) {
 
 async function findOrOpenTab(command) {
   const tabs = await chrome.tabs.query({});
-  let tab = tabs.find((t) => tabMatches(t, command.provider));
+  // Onglet mémorisé (celui où le prompt a été rempli) d'abord : on relit
+  // exactement la même conversation, jamais un autre onglet du même site.
+  let tab = null;
+  if (command.tab_id) tab = tabs.find((t) => t.id === command.tab_id && tabMatches(t, command.provider));
+  if (!tab && command.tab_url) tab = tabs.find((t) => t.url === command.tab_url && tabMatches(t, command.provider));
+  if (!tab && command.action === "fetch" && (command.tab_id || command.tab_url)) {
+    // L'onglet rempli a été fermé : erreur claire plutôt qu'une conversation vide.
+    return { closed: true };
+  }
+  if (!tab) tab = tabs.find((t) => tabMatches(t, command.provider));
   if (!tab) {
     tab = await chrome.tabs.create({ url: command.page_url, active: true });
     tab = await waitTabReady(tab.id);
@@ -82,6 +91,9 @@ async function execute(command) {
   const label = command.label || "l'IA";
   try {
     const tab = await findOrOpenTab(command);
+    if (tab?.closed) return { ok: false, message: `L'onglet ${label} où le prompt avait été rempli ` +
+      "a été fermé dans Edge : rouvre la conversation, ou clique « Envoyer dans Edge » pour recommencer, " +
+      "ou colle la réponse toi-même dans Milo." };
     if (!tab) return { ok: false, message: `Onglet ${label} introuvable dans Edge : ` +
       `ouvrez ${label} dans Edge (connecté), puis réessayez.` };
     const out = await askPage(tab.id, {
@@ -89,7 +101,7 @@ async function execute(command) {
       provider: command.provider, prompt: command.prompt || "",
     });
     return { ...(out || { ok: false, message: "Pas de réponse de la page de l'IA." }),
-             tab_url: tab.url || "" };
+             tab_url: tab.url || "", tab_id: tab.id };
   } catch (e) {
     return { ok: false, message: `Onglet ${label} injoignable dans Edge (${e?.message || e}) : ` +
       "vérifiez que la page est ouverte et connectée, ou utilisez le copier/coller." };

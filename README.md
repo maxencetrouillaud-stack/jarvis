@@ -111,7 +111,7 @@ de collage : vous collez la réponse, la tâche passe terminée et l'assemblage
 se met à jour. Aucun envoi automatique dans vos comptes. En mode gratuit,
 les pages Claude/ChatGPT permettent d'utiliser vos comptes sans crédits API.
 
-### Connecteur Edge (1.9.4)
+### Connecteur Edge (1.9.4, répartition automatique en 1.9.5)
 
 Si vos IA (Gemini, ChatGPT, Claude, Qwen) sont déjà connectées dans votre
 Microsoft Edge, l'extension **Milo — connecteur Edge** fait le pont, en
@@ -129,12 +129,23 @@ semi-automatique strict. Installation, une seule fois :
    puis **Enregistrer et tester**. L'état dans Milo doit passer à
    « Connecteur Edge connecté ».
 
-Ensuite, sur une tâche en canal Page IA : **« Envoyer dans Edge »** ouvre ou
+Depuis la 1.9.5, quand le connecteur est connecté, Milo répartit tout seul
+selon les points forts, même en mode gratuit (réglage « Utiliser les pages
+Edge en mode gratuit », activé par défaut) : architecture et revue → Claude
+via Edge, graphismes et rédaction → ChatGPT via Edge, images et longs
+documents → Gemini via Edge, code → Qwen via Edge, cadrage simple → modèle
+local. Coût API 0 (vos abonnements). Chaque tâche affiche son canal (API ou
+Page Edge) et la raison du choix ; sans Edge, repli API gratuite et local.
+Après une mise à jour de Milo, rechargez l'extension dans
+`edge://extensions` si Milo le demande.
+
+Ensuite, sur une tâche en canal Page Edge : **« Envoyer dans Edge »** ouvre ou
 active l'onglet de l'IA dans votre Edge déjà connecté et remplit le prompt
 préparé — vous relisez et cliquez vous-même **Envoyer** dans la page de
-l'IA, Milo n'envoie jamais rien tout seul. Quand la réponse est affichée,
-**« Récupérer le résultat »** lit la dernière réponse visible dans cet
-onglet, termine la tâche et met l'assemblage à jour. Le pont reste sur ce PC
+l'IA, Milo n'envoie jamais rien tout seul (état « en attente de ton clic
+Envoyer dans Edge »). Quand la réponse est affichée,
+**« Récupérer le résultat »** relit le même onglet mémorisé, termine la
+tâche, met l'assemblage à jour et relance les tâches dépendantes. Le pont reste sur ce PC
 (127.0.0.1 uniquement, jeton d'appairage requis, aucune exposition réseau) ;
 l'extension ne connaît que les sites IA connus (Gemini, ChatGPT, Claude,
 Qwen) et Milo en local, ne prend ni cookie ni mot de passe, ne lit aucun

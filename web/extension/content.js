@@ -32,7 +32,9 @@
     qwen: {
       composer: ['textarea[placeholder]', 'div[contenteditable="true"]', 'textarea'],
       answer: ['[class*="assistant"] [class*="markdown"]', '[class*="chat-message-assistant"]',
-               '[data-role="assistant"]', '[class*="assistant-message"]'],
+               '[data-role="assistant"]', '[class*="assistant-message"]',
+               '[class*="message"][class*="assistant"]', '[class*="response"] [class*="markdown"]',
+               'div[class*="markdown-body"]'],
       stop: ['button[aria-label*="Stop" i]', 'button[class*="stop"]'],
     },
   };
@@ -101,7 +103,9 @@
       // jamais tout l'historique ni les autres onglets.
       const main = document.querySelector("main") || document.body;
       const blocks = [...main.querySelectorAll("p, pre, li")]
-        .filter(visible).map((e) => (e.innerText || "").trim()).filter((t) => t.length > 40);
+        .filter(visible).filter((e) => !e.closest('[contenteditable="true"], textarea, form'))
+        .map((e) => (e.innerText || "").trim())
+        .filter((t) => t.length > 40 && (!prompt || t !== prompt.trim()));
       text = blocks.length ? blocks[blocks.length - 1] : "";
     }
     text = (text || "").trim();
