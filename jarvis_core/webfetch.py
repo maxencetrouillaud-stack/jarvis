@@ -12,6 +12,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .tls import friendly_error, https_opener
+
 MAX_FETCH = 8 * 1024 * 1024
 UA = "MiloPersonnel/0.9 (assistant personnel local ; usage individuel)"
 
@@ -54,7 +56,7 @@ def fetch(url, allow_private=False, timeout=30, headers=None):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "text/html,application/pdf,text/plain,*/*",
                                                **(headers or {})})
     try:
-        with urllib.request.build_opener(*handlers).open(req, timeout=timeout) as r:
+        with https_opener(*handlers).open(req, timeout=timeout) as r:
             data = r.read(MAX_FETCH + 1)
             if len(data) > MAX_FETCH:
                 raise WebError("Page trop volumineuse (8 Mo au maximum)")
@@ -62,7 +64,7 @@ def fetch(url, allow_private=False, timeout=30, headers=None):
     except urllib.error.HTTPError as e:
         raise WebError(f"Le site a répondu {e.code}") from None
     except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise WebError(f"Téléchargement impossible ({getattr(e, 'reason', e)})") from None
+        raise WebError(friendly_error(e)) from None
 
 
 class Wikipedia:

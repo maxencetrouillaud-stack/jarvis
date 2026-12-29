@@ -379,6 +379,57 @@ class BrowserTests(Base):
         self.assertEqual((back["can_back"], back["can_forward"], back["title"]), (False, True, "Treuils électriques"))
         app.close()
 
+    def test_tls_certificates_and_edge_first(self):
+        # 0.9.3 : « unable to get local issuer certificate » chez Maxence.
+        # Vérification toujours activée, racines publiques livrées en complément.
+        import ssl
+        import urllib.error
+        from jarvis_core import tls
+        ctx = tls.ssl_context()
+        self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(ctx.check_hostname)
+        bundle = Path(__file__).resolve().parent.parent / "jarvis_core" / "cacert.pem"
+        self.assertGreater(bundle.read_text(encoding="utf-8").count("BEGIN CERTIFICATE"), 50)
+        ssl.create_default_context().load_verify_locations(cafile=str(bundle))   # bundle lisible
+        err = urllib.error.URLError(ssl.SSLCertVerificationError(
+            "SSL certificate verify failed: unable to get local issuer certificate"))
+        msg = tls.friendly_error(err)
+        self.assertIn("vérifier l'identité du site", msg)
+        self.assertIn("date et l'heure", msg)
+        # Tous les téléchargements HTTPS passent par le contexte de Milo.
+        root = Path(__file__).resolve().parent.parent
+        for rel in ("jarvis_core/webfetch.py", "jarvis_core/updater.py", "jarvis_core/providers.py",
+                    "jarvis_core/milo.py"):
+            self.assertIn("https_opener", (root / rel).read_text(encoding="utf-8"), rel)
+        # Edge déjà installé essayé par son chemin, sans téléchargement Chromium.
+        ch = Chromium(Path(self.tmp), {})
+        ch.system_browser = lambda channel: "C:/Edge/msedge.exe" if channel == "msedge" else None
+        tried = []
+        class FakeChromium:
+            def launch_persistent_context(self, profile, **kw):
+                tried.append(kw)
+                if "executable_path" not in kw:
+                    raise RuntimeError("channel introuvable")
+                return object()
+        class FakePw:
+            chromium = FakeChromium()
+        ch._launch(FakePw())
+        self.assertEqual(ch.channel, "msedge")
+        self.assertEqual(tried[-1].get("executable_path"), "C:/Edge/msedge.exe")
+        # Le test navigateur dit la vraie cause, pas l'erreur du repli lecture.
+        app = self.app()
+        b = app.browser
+        b.chromium.installed = lambda: True
+        b.chromium.error = "Le navigateur internet n'a pas démarré sur ce PC."
+        def boom(tab_id, url=None):
+            raise BrowserError(b.chromium.error)
+        b.chromium.new_page = boom
+        r = b.test_chromium(self.web.url + "/autre")
+        self.assertFalse(r["ok"])
+        self.assertIn("n'a pas démarré", r["message"])
+        self.assertNotIn("certificate", r["message"].lower())
+        app.close()
+
     @unittest.skipUnless(HAS_PW, "Playwright absent")
     def test_chromium_engine_live(self):
         self.web.pages["/clic"] = ("text/html", (

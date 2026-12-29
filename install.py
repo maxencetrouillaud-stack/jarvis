@@ -59,8 +59,19 @@ def ping(port=8765):
 
 
 def get(url, timeout=60):
+    # Même piège certificat que dans Milo (voir jarvis_core/tls.py, dupliqué ici car l'installateur
+    # tourne seul) : contexte par défaut + racines publiques livrées à côté, vérification toujours activée.
+    import ssl
+    ctx = ssl.create_default_context()
+    bundle = HERE / "jarvis_core" / "cacert.pem"
+    if bundle.exists():
+        try:
+            ctx.load_verify_locations(cafile=str(bundle))
+        except (ssl.SSLError, OSError):
+            pass
     req = urllib.request.Request(url, headers={"User-Agent": "Milo-installeur", "Cache-Control": "no-cache"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx))
+    with opener.open(req, timeout=timeout) as r:
         return r.read()
 
 

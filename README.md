@@ -162,10 +162,17 @@ avec l'aperçu des sites fabriqués (panneau de droite, sans internet).
 Recherche tapée dans la barre d'adresse : **Google par défaut** en mode
 Chromium (0.9.1 ; moteur changeable dans Réglages → Navigateur, DuckDuckGo
 reste en option) ; Wikipédia uniquement en mode Lecture, sans clé ni token.
-Les Pages IA s'ouvrent au choix comme des onglets Chromium de Milo ou
-« Ouvrir dans mon navigateur » (secours), ou fenêtre visible de connexion
-« Se connecter dans Milo » avec le même profil persistant (recommandé pour
-Gemini/Google, voir Pages IA ci-dessus).
+Les Pages IA s'ouvrent d'abord dans le navigateur habituel du PC
+(« Ouvrir dans mon navigateur », Edge déjà connecté aux IA : Milo ne prend
+ni cookies ni mots de passe, ne pilote pas cet Edge en cachette, il prépare
+le prompt et le résultat est collé dans Milo), ou comme onglets Chromium de
+Milo, ou fenêtre visible de connexion « Se connecter dans Milo » avec le
+profil séparé de Milo. Le navigateur piloté utilise Edge/Chrome déjà
+installé sur le PC : aucun téléchargement de Chromium sous Windows.
+Certificats HTTPS (0.9.3) : vérification toujours activée, magasin du
+système (truststore si installé) complété par les racines publiques livrées
+dans `jarvis_core/cacert.pem`, pour les PC où Python ne trouvait aucune
+autorité racine (« unable to get local issuer certificate »).
 
 ## Artefacts, images, anciens projets
 

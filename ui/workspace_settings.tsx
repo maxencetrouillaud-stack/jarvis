@@ -18,7 +18,7 @@ export function BrowserSettings({ state, patch, toast, active }: { state: AppSta
   useEvents((e) => { if (e.topic === "browser" && e.action === "installation") load(); });
 
   const install = async () => {
-    if (!window.confirm("Installer le moteur Chromium ?\n\nMilo va exécuter « pip install playwright » (environ 40 Mo depuis pypi.org). Sous Windows, il utilisera ensuite Microsoft Edge déjà présent sur votre PC ; sinon, il téléchargera Chromium (environ 150 Mo).")) return;
+    if (!window.confirm("Installer le moteur Chromium ?\n\nMilo va installer Playwright (environ 40 Mo depuis pypi.org) et les certificats de sécurité. Il utilisera ensuite Microsoft Edge déjà présent sur votre PC : aucun téléchargement de Chromium.")) return;
     try { await api("POST", "/api/browser/install", {}); toast("Installation lancée : suivez la progression ci-dessous."); load(); } catch (e: any) { toast(e.message, "error"); }
   };
   const testBrowser = async () => {
