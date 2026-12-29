@@ -1,7 +1,7 @@
 {
  "app": "jarvis",
- "version": "0.8.6",
- "notes": "Milo 0.8.6 : site à droite comme un artefact Claude, bouton +1 réparé, navigateur internet vérifié pour de vrai, assemblage final (Milo récupère les morceaux des IA et fabrique le résultat unique montré à droite)",
+ "version": "0.8.7",
+ "notes": "Milo 0.8.7 : répartition des tâches selon les points forts de chaque IA, fiches modifiables, plan expliqué, apprentissage local réversible",
  "published": "2026-12-29",
  "files": {
   "Installer Jarvis.bat": {
@@ -13,8 +13,8 @@
    "size": 426
   },
   "README.md": {
-   "sha256": "77c64a580077cd95b6c896ce6b3d3df0d4a1cf4c6fd831bab7ead40ab2e8f100",
-   "size": 47074
+   "sha256": "95e05c40d699fe8c4bb313d29aac12550415893e46b31fb96fee3a67d9dc0d8c",
+   "size": 48376
   },
   "install.ps1": {
    "sha256": "0b6372d629e8c0604269d3b0a7d7fd02fc5d3aef45e1660dfda4ba82ed5a29cc",
@@ -29,7 +29,7 @@
    "size": 27304
   },
   "jarvis_core/__init__.py": {
-   "sha256": "5bac039695ba665aaf42cdfd2b9378e9371336d282765d92d6d45c84bd9cf6ef",
+   "sha256": "0b90531ea3cd0eb9a67b31773164d4971988fcc101786a40766a83e58eb421a1",
    "size": 102
   },
   "jarvis_core/__main__.py": {
@@ -57,8 +57,8 @@
    "size": 34565
   },
   "jarvis_core/config.py": {
-   "sha256": "85f68a782e87bc612b2ba24f4428a04c67ee6f4b6da03bff1738948a54c28ce9",
-   "size": 10505
+   "sha256": "df6b7f25f055e04cff0493a19f4b021c17b38e7d3a1cb39dc68f8e170e5f107e",
+   "size": 10669
   },
   "jarvis_core/extract.py": {
    "sha256": "b7d35ed781031a71d29be88a60eb680518bed23165effaeda9e53d6b4c344e88",
@@ -97,12 +97,12 @@
    "size": 36328
   },
   "jarvis_core/milo.py": {
-   "sha256": "730b92150348ee3553c465715c52f166886444478fff36ec55cbd61724486e19",
-   "size": 68686
+   "sha256": "3dd7fad06c4bb2577c98ba5d3a258e209278413e596d2517adaa6d1c9b92941d",
+   "size": 84546
   },
   "jarvis_core/milo_api.py": {
-   "sha256": "af33e8d167c3582ef973f10799e994a188c5300338afa82ee89fc148364d40e4",
-   "size": 4144
+   "sha256": "a13506653f7ff18f204d1fe5ef88da4105864c1d297576568a64b64b4bdf7260",
+   "size": 4340
   },
   "jarvis_core/missions.py": {
    "sha256": "7f5f81740a6c2f7e4a72d374241d18a4dc07d9a1cf156ff2af0c77eccdf27673",
@@ -181,8 +181,8 @@
    "size": 25391
   },
   "tests/test_milo.py": {
-   "sha256": "a900c9d30535a0d6fcd0fb209edfe2ba6a112e6bfd755003267bedba4ca03db8",
-   "size": 32875
+   "sha256": "54c4bb2f02e0ae3f0b7cc66b7a7295e22f270f45093bb3a11b9cd1c5e10bc43b",
+   "size": 40449
   },
   "tests/test_modules.py": {
    "sha256": "d2b54d372e49efd666ab6d672971b77e248e918b21dd67fb3c48c05d999945ed",
@@ -205,8 +205,8 @@
    "size": 1094
   },
   "ui/api.ts": {
-   "sha256": "a4b4c2ef2ccaef4812ba1738489ac0e9ef41c79f1c9adf70a3942651990969a4",
-   "size": 7612
+   "sha256": "89ab367b7aa0340e9d74088f7027779823b3c03d731d046778be27f67650f709",
+   "size": 7650
   },
   "ui/artifacts.tsx": {
    "sha256": "49b59b66e3e4dfdc6266c88de29ae25883d27a8be0af6c7ef3999c5c6d01ae58",
@@ -245,12 +245,12 @@
    "size": 10248
   },
   "ui/milo.tsx": {
-   "sha256": "da46430ab022cf21647e581d2f06bb253519f26c1df199701efe8b5e6fb8b4d1",
-   "size": 15708
+   "sha256": "fe9e7887a921841efb135bbd62d7611338fe1f441d680031febb47e28f05d67c",
+   "size": 16029
   },
   "ui/panels.tsx": {
-   "sha256": "05bb01778cab79b84637f6b7f608db4e1c6457390e953573e488dfa97dcefa55",
-   "size": 55279
+   "sha256": "0f15b07f5ed3e5ad39650045e5849a2579b0f54259784d4ef94df637a56ecc33",
+   "size": 59886
   },
   "ui/projects.tsx": {
    "sha256": "f1f4cf07b89935f72e4e76e20b60b4f4d204930005c2691220fef05b1c2b0221",
@@ -289,8 +289,8 @@
    "size": 63906
   },
   "web/app.js": {
-   "sha256": "819b15f433cc8e53eb897d25cd13bbcd5aa95d5cbfdc2944351b9679bcb980de",
-   "size": 607728
+   "sha256": "8ae3cb92c8a8704b8502a0be18c27c690b973d4921c73a6bb1bb128a9d6190e2",
+   "size": 611481
   },
   "web/icon.svg": {
    "sha256": "565f170402e6bd608cfa9fb9712e7df88d8cb2163ede94e957d25a5c176e0c7d",
@@ -301,5 +301,5 @@
    "size": 387
   }
  },
- "ref": "b31e3122159207a46c52c85315f9e5ff85498de7"
+ "ref": "a7d60ac1fef32ccd03bc1716612e394b291dbc6a"
 }
