@@ -551,6 +551,14 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
         {cur.final?.message && <div className="milo-resume">
           <h4>Résultat final assemblé par Milo</h4>
           <p className="small">{cur.final.message}</p>
+          {cur.final.broken_html?.length > 0 && <button className="btn primary"
+            onClick={async () => {
+              try {
+                setCur(await api("POST", `/api/milo/projects/${cur.id}/repair-final`, {}));
+                loadList();
+                toast("Réparation créée : envoie la tâche « Réparation du code » dans Edge, puis récupère le résultat.");
+              } catch (e: any) { toast(e.message, "error"); }
+            }}>Réparer</button>}
           {cur.final.path && <p className="muted small">Fichier : {cur.final.path} ·
             les morceaux des IA restent consultables ci-dessous.</p>}
         </div>}

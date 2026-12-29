@@ -243,6 +243,14 @@ gratuite. Désactivez quand les tokens reviennent. Écrire « sans
 Claude » ou « pas de tokens Claude » dans l'idée d'un projet l'exclut
 aussi, juste pour ce projet.
 
+**Jeu qui ne se lance pas (1.9.8)** : le site final est le HTML complet
+de la tâche code, seul et intact ; les textes des autres IA vivent à
+côté dans `resultat/morceaux.md`, jamais mélangés à la page du jeu.
+Milo contrôle la page (</html>, JavaScript inline équilibré, scripts
+externes autorisés seulement depuis cdnjs/jsDelivr/unpkg) : si elle est
+cassée, il le dit clairement et propose « Réparer », qui renvoie le
+code à l'IA code pour correction, au lieu d'un aperçu blanc.
+
 ## Chat, voix et mémoire
 
 - **Choix manuels simplifiés** : dans les listes de modèles, uniquement votre

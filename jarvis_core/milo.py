@@ -467,6 +467,40 @@ def has_incomplete_html(text):
     return False
 
 
+def validate_html_page(page):
+    """Contrôle local d'une page finale : liste de problèmes en français
+    simple (vide = page saine). Bug réel : « le jeu ne se lance pas » avec
+    un aperçu blanc silencieux. On vérifie </html>, les balises script
+    fermées, l'équilibre de base du JavaScript inline (accolades,
+    parenthèses, crochets hors chaînes/commentaires) et les scripts
+    externes : l'aperçu sandboxé n'autorise que cdnjs/jsDelivr/unpkg,
+    tout le reste est bloqué et le jeu ne démarrera pas."""
+    problems = []
+    low = (page or "").lower()
+    if "</html" not in low:
+        problems.append("HTML incomplet : pas de </html>, le code est coupé")
+    opens = len(re.findall(r"<script\b", low))
+    closes = low.count("</script")
+    if opens > closes:
+        problems.append("balise <script> jamais fermée : JavaScript coupé")
+    for src in re.findall(r"<script[^>]+src\s*=\s*[\"']([^\"']+)", page or "", re.I):
+        host = (urlparse(src).hostname or "").lower()
+        if host and host not in ("cdnjs.cloudflare.com", "cdn.jsdelivr.net", "unpkg.com"):
+            problems.append(f"script externe bloqué dans l'aperçu ({host}) : "
+                            "tout doit être dans le fichier, ou venir de cdnjs/jsDelivr/unpkg")
+    for code in re.findall(r"<script(?![^>]*\bsrc\s*=)[^>]*>(.*?)</script\s*>",
+                           page or "", re.I | re.S):
+        stripped = re.sub(r"//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|`(?:\\.|[^`\\])*`",
+                          "", code, flags=re.S)
+        for a, b, label in (("{", "}", "accolades"), ("(", ")", "parenthèses"),
+                            ("[", "]", "crochets")):
+            if stripped.count(a) != stripped.count(b):
+                problems.append(f"JavaScript cassé : {label} déséquilibrées "
+                                f"({stripped.count(a)} ouvrantes, {stripped.count(b)} fermantes)")
+                break
+    return problems
+
+
 class Milo:
     """Moteur chef de projet : planification locale, répartition, budgets, exécution.
 
@@ -1049,6 +1083,49 @@ class Milo:
                 stale = ws / name
                 if stale.is_file():
                     stale.unlink()
+        self._save(project)
+        return project
+
+    def repair_final(self, pid):
+        """« Réparer » : la page finale est cassée (validate_html_page),
+        on renvoie le code à l'IA code (même IA, même canal Edge/API)
+        dans une nouvelle tâche de correction, au lieu d'un aperçu blanc
+        silencieux. L'ancien résultat reste consultable."""
+        project = self.get(pid)
+        if not project:
+            raise ValueError("Projet Milo introuvable.")
+        final = project.get("final") or {}
+        broken = final.get("broken_html") or []
+        base = next((t for t in project["tasks"]
+                     if t["id"] == final.get("repair_task_id")), None)
+        if not broken or not base:
+            raise ValueError("Rien à réparer : la page finale n'est pas signalée cassée.")
+        docs = extract_html_documents(base.get("result") or "")
+        code = docs[0] if docs else (base.get("result") or "")
+        task = dict(base)
+        task.update({
+            "id": f"repair-{uuid.uuid4().hex[:6]}", "type": "code",
+            "title": "Réparation du code (page finale cassée)",
+            "brief": ("Corrige ce code HTML pour qu'il se lance dans l'aperçu : "
+                      + "; ".join(broken)
+                      + ". Réponds uniquement par la page HTML complète corrigée "
+                        "(<!DOCTYPE html>…</html>), CSS et JavaScript intégrés, "
+                        "aucune ressource réseau hors cdnjs/jsDelivr/unpkg.\n\n"
+                        f"Code à corriger :\n{code}"),
+            "depends_on": [], "result": "", "error": "", "feedback": "",
+            "attempts": [], "cost_usd": 0.0,
+            "edge_tab_id": None, "edge_tab_url": "", "edge_profile_id": "",
+            "why": f"Réparation → {PROVIDER_LABELS.get(base['provider'], base['provider'])} : "
+                   "renvoi du code cassé à l'IA code pour correction."})
+        if task.get("channel") == "page":
+            task["status"] = task["manual_status"] = "à envoyer"
+            project["status"] = "en attente d'envoi manuel"
+        else:
+            task["status"] = "à faire"
+            task["manual_status"] = ""
+            project["status"] = "planifié"
+        task["prompt"] = self._task_prompt(project, task)
+        project["tasks"] = list(project["tasks"]) + [task]
         self._save(project)
         return project
 
@@ -2177,27 +2254,30 @@ class Milo:
                        f"<title>{_html.escape(project['idea'][:80])}</title></head>"
                        f"<body>\n{body}\n</body></html>")
                 candidates = [(1, done[0], doc)]
+        broken = []
+        repair_task_id = ""
         if candidates:
             _, base_task, page = candidates[0]
-            extras = []
-            for t in done:
-                if t["id"] == base_task["id"] or t["type"] not in self._TEXT_INTO_SITE:
-                    continue
-                text = self._piece_text(t)
-                if len(text) >= 40:
-                    paras = "".join(f"<p>{_html.escape(p.strip())}</p>"
-                                    for p in re.split(r"\n\s*\n", text) if p.strip())
-                    extras.append(f"<section><h2>{_html.escape(t['title'])}</h2>{paras}</section>")
-            for img in images:
-                if img["uri"]:
-                    extras.append(f"<section><h2>{_html.escape(img['name'])}</h2>"
-                                  f"<img src=\"{img['uri']}\" alt=\"{_html.escape(img['name'])}\" "
-                                  "style=\"max-width:100%\"></section>")
-            if extras:
-                block = ("\n<!-- Assemblé par Milo : morceaux des autres IA intégrés au résultat final -->\n"
-                         + "\n".join(extras) + "\n")
-                page = (re.sub(r"</body\s*>", block + "</body>", page, count=1, flags=re.I)
-                        if re.search(r"</body\s*>", page, re.I) else page + block)
+            # Le site final = le HTML complet de la tâche code, SEUL et
+            # intact. Bug réel « le jeu ne se lance pas » : Milo injectait
+            # les textes ChatGPT/Gemini en <section> avant </body>, ce qui
+            # cassait la mise en page plein écran du jeu. Les autres
+            # morceaux vivent à côté (resultat/morceaux.md), jamais dans
+            # la page du jeu.
+            others = [t for t in done if t["id"] != base_task["id"]]
+            if others or images:
+                lines = [f"# Morceaux des autres IA — {project['idea']}", "",
+                         "Ces textes ne sont pas mélangés à la page du site "
+                         "(index.html reste le code complet, intact).", ""]
+                for t in others:
+                    lines += [f"## {t['title']} ({t['provider']})", "",
+                              (t.get("result") or "").strip(), ""]
+                for img in images:
+                    lines += [f"![{img['name']}]({img['path']})", ""]
+                (out / "morceaux.md").write_text("\n".join(lines), encoding="utf-8")
+            broken = validate_html_page(page)
+            if broken:
+                repair_task_id = base_task["id"]
             (out / "index.html").write_text(page, encoding="utf-8")
             kind, path = "site", "resultat/index.html"
         else:
@@ -2236,9 +2316,13 @@ class Milo:
             + (f"\nAttention, HTML incomplet (pas de </html>) dans : "
                f"{', '.join(incomplete_html)}. Le site assemblé peut être "
                "cassé ou pas jouable : relance cette tâche ou demande à "
-               "l'IA le code complet.\n" if incomplete_html else ""),
+               "l'IA le code complet.\n" if incomplete_html else "")
+            + (f"\nAttention, page finale cassée : {'; '.join(broken)}. "
+               "Clique « Réparer » dans Milo pour renvoyer le code à "
+               "l'IA code pour correction.\n" if broken else ""),
             encoding="utf-8")
-        status = ("assemblé (incomplet)" if incomplete_html
+        status = ("assemblé (cassé)" if broken
+                  else "assemblé (incomplet)" if incomplete_html
                   else "assemblé (partiel)" if missing else "assemblé")
         message = (f"Résultat final assemblé par Milo à partir de {len(done)} morceau(x) des IA : "
                    "il s'ouvre à droite de l'écran."
@@ -2247,11 +2331,16 @@ class Milo:
                       f"{', '.join(incomplete_html)} : le site peut être cassé "
                       "ou pas jouable, ce n'est pas un site final complet. "
                       "Relance cette tâche pour récupérer le code entier."
-                      if incomplete_html else ""))
+                      if incomplete_html else "")
+                   + (f" Attention, la page finale est cassée : {'; '.join(broken)}. "
+                      "Clique « Réparer » ci-dessous : Milo renverra le code "
+                      "à l'IA code pour correction, au lieu d'un aperçu blanc."
+                      if broken else ""))
         return {"status": status, "kind": kind, "path": path,
                 "preview_path": "resultat/index.html", "message": message,
                 "sources": sources, "assembled_by": assembled_by, "cost_usd": 0.0,
                 "missing": missing, "incomplete_html": incomplete_html,
+                "broken_html": broken, "repair_task_id": repair_task_id,
                 "assembled_at": time.time()}
 
     def _assemble(self, project, complete=None):

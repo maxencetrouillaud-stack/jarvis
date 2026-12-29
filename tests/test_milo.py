@@ -448,8 +448,12 @@ class MiloAssemblyTest(MiloTest):
         ws = self.milo.dir / project["id"]
         page = (ws / "resultat" / "index.html").read_text(encoding="utf-8")
         self.assertIn("+1", page)                       # le code du compteur
-        self.assertIn("Bienvenue sur le compteur", page)  # le texte intégré
-        self.assertIn("data:image/png;base64,", page)    # l'image incorporée
+        # 1.9.8 « le jeu ne se lance pas » : la page finale est le HTML de
+        # la tâche code SEUL et intact, aucun texte/image mélangé dedans.
+        self.assertEqual(page.strip(), COMPTEUR.strip())
+        self.assertNotIn("Bienvenue sur le compteur", page)
+        morceaux = (ws / "resultat" / "morceaux.md").read_text(encoding="utf-8")
+        self.assertIn("Bienvenue sur le compteur", morceaux)
         self.assertTrue((ws / "resultat" / "assets" / "visuel.png").is_file())
         self.assertTrue((ws / "resultat" / "LISEZ-MOI.md").is_file())
         # Le panneau de droite montre le résultat final par défaut (en premier),
@@ -457,7 +461,7 @@ class MiloAssemblyTest(MiloTest):
         detail = self.milo.project_detail(project["id"])
         self.assertTrue(detail["html_previews"][0]["final"])
         self.assertEqual(detail["html_previews"][0]["name"], "resultat/index.html")
-        self.assertIn("Bienvenue", detail["html_previews"][0]["content"])
+        self.assertNotIn("Bienvenue", detail["html_previews"][0]["content"])
         self.assertGreater(len(detail["html_previews"]), 1)
         self.assertIn("Résultat final assemblé", detail["final"]["message"])
         # Reprise : morceaux inchangés, aucun nouvel appel, même résultat.
@@ -1978,3 +1982,82 @@ class MiloPausedProvider198Test(unittest.TestCase):
         self.assertIn("Mettre ${label} en pause", panels)
         self.assertIn("milo_paused_providers", panels)
         self.assertIn("sans Claude", panels)
+
+
+class MiloFinalGame198Test(unittest.TestCase):
+    """1.9.8 « le jeu ne se lance pas » : site final = HTML code seul et
+    intact ; page cassée signalée + Réparer, pas d'aperçu blanc."""
+
+    GAME = ("<!DOCTYPE html>\n<html lang=\"fr\"><head><meta charset=\"utf-8\">"
+            "<title>Vélo</title><style>body{margin:0}canvas{display:block}</style></head>"
+            "<body><canvas id=\"c\"></canvas><script>"
+            "const cv=document.getElementById('c');let x=0;"
+            "addEventListener('keydown',e=>{if(e.key==='ArrowRight')x+=5;});"
+            "function boucle(){cv.getContext('2d').fillRect(x,10,20,20);"
+            "requestAnimationFrame(boucle);}boucle();"
+            "</script></body></html>")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name)
+        self.settings = Settings(home / "settings.json")
+        self.milo = Milo(self.settings, SecretStore(home / "keys.json"),
+                         FakeBrain(FREE_MODELS), home)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _project(self, game):
+        project = self.milo.create("Un jeu de vélo jouable")
+        pieces = [("design", "openai", "Direction artistique VELOX, rendu immersif, "
+                   "palette coucher de soleil, caméra fluide et animations soignées."),
+                  ("image", "gemini", "Ambiance ligne claire, cycliste de profil, "
+                   "casque blanc, maillot turquoise, fond transparent uni."),
+                  ("code", "qwen", game)]
+        project["tasks"] = [dict(project["tasks"][0], id=f"t{i}", type=type_,
+                                 provider=pid, channel="page", status="terminée",
+                                 result=result, depends_on=[])
+                            for i, (type_, pid, result) in enumerate(pieces)]
+        self.milo._save(project)
+        return project
+
+    def test_final_site_is_code_html_intact(self):
+        project = self._project(self.GAME)
+        done = self.milo.run(project["id"])
+        page = (self.milo.dir / project["id"] / "resultat" / "index.html") \
+            .read_text(encoding="utf-8")
+        self.assertEqual(page, self.GAME)  # intact, aucun mélange
+        self.assertNotIn("VELOX", page)
+        self.assertEqual(done["final"]["broken_html"], [])
+        morceaux = (self.milo.dir / project["id"] / "resultat" / "morceaux.md") \
+            .read_text(encoding="utf-8")
+        self.assertIn("VELOX", morceaux)
+
+    def test_broken_page_signaled_and_repair(self):
+        broken_game = self.GAME.replace("boucle();", "boucle(;")
+        project = self._project(broken_game)
+        done = self.milo.run(project["id"])
+        self.assertEqual(done["final"]["status"], "assemblé (cassé)")
+        self.assertTrue(done["final"]["broken_html"])
+        self.assertIn("Réparer", done["final"]["message"])
+        repaired = self.milo.repair_final(project["id"])
+        task = repaired["tasks"][-1]
+        self.assertEqual(task["title"], "Réparation du code (page finale cassée)")
+        self.assertEqual((task["provider"], task["channel"]), ("qwen", "page"))
+        self.assertEqual(task["status"], "à envoyer")
+        self.assertIn("boucle(;", task["brief"])
+
+    def test_validate_and_sandbox_inline_scripts(self):
+        from jarvis_core.milo import validate_html_page
+        self.assertEqual(validate_html_page(self.GAME), [])
+        self.assertTrue(validate_html_page(
+            self.GAME.replace("</html>", "")))
+        self.assertTrue(validate_html_page(
+            '<html><body><script src="https://exemple.com/jeu.js"></script>'
+            "</body></html>"))
+        root = Path(__file__).resolve().parent.parent
+        artifacts = (root / "jarvis_core/artifacts.py").read_text(encoding="utf-8")
+        self.assertIn("script-src 'unsafe-inline'", artifacts)
+        ui = (root / "ui/milo.tsx").read_text(encoding="utf-8")
+        self.assertIn("repair-final", ui)
+        self.assertIn(">Réparer</button>", ui)
