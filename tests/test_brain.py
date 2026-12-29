@@ -65,6 +65,26 @@ class Analysis(unittest.TestCase):
                          "peux-tu m'aider à réviser la RDM ?")
 
 
+class ModelPicker(Base):
+    def test_fallback_prefers_visible_providers(self):
+        # Sélecteur simplifié (Ollama + Gemini) : sans modèle par défaut,
+        # le repli choisit Ollama local plutôt que le premier fournisseur venu.
+        fa = self.fake("anthropic", lambda b: "ok")
+        fo = self.fake("ollama", lambda b: "ok")
+        app = make_app(self.tmp, {"anthropic": fa, "ollama": fo})
+        self.assertEqual(app.settings.get("model_picker_providers"), ["ollama", "gemini"])
+        cands, _, _ = app.brain.pick_model("auto", "Bonjour")
+        self.assertTrue(cands[0].startswith("ollama:"), cands)
+        # Un modèle par défaut masqué mais disponible continue de fonctionner.
+        app.settings.update({"default_model": "anthropic:modele-a"})
+        cands, _, _ = app.brain.pick_model("auto", "Bonjour")
+        self.assertEqual(cands, ["anthropic:modele-a"])
+        # Filtre désactivé ([] = tout afficher) : repli historique, premier disponible.
+        app.settings.update({"default_model": "", "model_picker_providers": []})
+        cands, _, _ = app.brain.pick_model("auto", "Bonjour")
+        self.assertTrue(cands[0].startswith("anthropic:"), cands)
+
+
 class Orchestration(Base):
     def test_decomposed_task_runs_steps_in_order_and_verifies(self):
         log = []

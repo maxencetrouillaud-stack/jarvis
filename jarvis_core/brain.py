@@ -177,7 +177,11 @@ class Brain:
             raise ProviderError(
                 "Aucun modèle n'est disponible. Ajoutez une clé API ou démarrez Ollama dans l'onglet Modèles.")
         default = self.settings.get("default_model")
-        default = default if default in avail else avail[0]
+        if default not in avail:
+            # Repli : préférer un fournisseur visible dans le sélecteur
+            # (Ollama local puis Gemini par défaut), sinon le premier disponible.
+            visible = self.settings.get("model_picker_providers") or []
+            default = next((r for pid in visible for r in avail if r.startswith(pid + ":")), avail[0])
         route = classify(text)
         if requested and requested != "auto":
             if requested not in avail:
