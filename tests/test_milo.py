@@ -811,6 +811,42 @@ class MiloAiPagesImportTest(unittest.TestCase):
         self.assertIn("browser-profile", (root / "jarvis_core/browser.py").read_text(encoding="utf-8"))
         self.assertIn("Pages IA", (root / "ui/browser.tsx").read_text(encoding="utf-8"))
 
+    def test_gemini_page_prefers_system_browser(self):
+        # 0.9.2 : Google refuse la connexion dans le navigateur intégré
+        # (« pas assez sécurisé ») -> Gemini mis en avant dans le vrai navigateur.
+        view = self.milo.ai_pages()
+        by_id = {p["id"]: p for p in view["pages"]}
+        self.assertTrue(by_id["gemini"]["prefer_system_browser"])
+        for other in ("claude", "chatgpt", "qwen"):
+            self.assertFalse(by_id[other]["prefer_system_browser"])
+        self.assertIn("Se connecter dans Milo", view["note"])
+        self.assertIn("Ouvrir dans mon navigateur", view["note"])
+        self.assertIn("pas assez sécurisé", view["note"])
+        root = Path(__file__).resolve().parent.parent
+        browser_py = (root / "jarvis_core/browser.py").read_text(encoding="utf-8")
+        ui = (root / "ui/browser.tsx").read_text(encoding="utf-8")
+        self.assertIn("Ouvrir dans mon navigateur", ui)
+        self.assertIn("Ouvrir dans Milo", ui)
+        self.assertIn("prefer_system_browser", ui)
+        self.assertIn('window.open(pg.url, "_blank", "noopener")', ui)
+        self.assertIn("Se connecter dans Milo", ui)
+        self.assertIn("/api/browser/connect-window", ui)
+        self.assertIn("J'ai fini : revenir dans Milo", ui)
+        # Fenêtre visible, même profil persistant, aucun contournement.
+        self.assertIn("headless=not self.headed", browser_py)
+        self.assertIn("def open_connect_window", browser_py)
+        self.assertIn("def close_connect_window", browser_py)
+        self.assertIn("launch_persistent_context", browser_py)
+        # Aucun contournement : pas de drapeau furtif anti-détection.
+        for flag in ("AutomationControlled", "disable-blink-features", "stealth"):
+            self.assertNotIn(flag, browser_py)
+        # Fenêtre de connexion : https seulement, invisible par défaut.
+        from jarvis_core.browser import Browser, BrowserError, Chromium
+        self.assertFalse(Chromium(Path(self.tmp.name), self.settings).headed)
+        br = Browser.__new__(Browser)
+        with self.assertRaises(BrowserError):
+            br.open_connect_window("http://gemini.google.com/app")
+
     def test_manual_page_task_no_auto_send_then_result_assembled(self):
         plan = self.milo.plan("Crée une application de suivi")
         review = [t for t in plan["tasks"] if t["type"] == "review"][0]

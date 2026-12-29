@@ -277,6 +277,13 @@ class Chromium:
         self._ready = threading.Event()
         self._ctx = None
         self._pending_popups = []
+        # Fenêtre visible (headed) pour se connecter soi-même aux Pages IA :
+        # Google refuse la connexion dans un navigateur invisible/piloté
+        # (« pas assez sécurisé »). Même profil persistant Milo dans les deux
+        # modes : la session ouverte en fenêtre visible est ensuite réutilisée
+        # par Milo en semi-automatique. Aucun drapeau furtif, aucune protection
+        # désactivée, aucun mot de passe vu par Milo.
+        self.headed = False
 
     @staticmethod
     def installed():
@@ -301,6 +308,7 @@ class Chromium:
             state, reason = "a_verifier", "Playwright est installé, mais le navigateur n'a pas encore été lancé sur ce PC"
         return {"state": state, "available": state != "absent", "installed": state != "absent",
                 "verified": state == "pret", "verified_at": self.verified_at, "channel": self.channel,
+                "headed": self.headed,
                 "channel_label": self.CHANNEL_LABELS.get(self.channel, ""), "reason": reason}
 
     def available(self):
@@ -332,8 +340,9 @@ class Chromium:
             try:
                 kw = {} if ch == "chromium" else {"channel": ch}
                 ctx = p.chromium.launch_persistent_context(
-                    str(prof / ch), headless=True, viewport={"width": 1280, "height": 800}, accept_downloads=True,
-                    locale="fr-FR", **kw)
+                    str(prof / ch), headless=not self.headed,
+                    viewport=None if self.headed else {"width": 1280, "height": 800},
+                    accept_downloads=True, locale="fr-FR", **kw)
                 self.channel = ch
                 return ctx
             except Exception as e:
@@ -405,6 +414,17 @@ class Chromium:
         if self.thread and self.thread.is_alive():
             self.q.put("stop")
             self.thread.join(10)
+        self.thread = None
+
+    def restart(self, headed):
+        """Relance le même profil persistant en fenêtre visible ou invisible.
+        Un profil ne peut pas être ouvert deux fois : on ferme proprement
+        avant de rouvrir, la session (cookies) reste sur le disque."""
+        if self.headed == headed and self.thread and self.thread.is_alive() and self._ctx is not None:
+            return
+        self.stop()
+        self.headed = bool(headed)
+        self._start()
 
     # opérations (exécutées dans le fil Chromium)
     def new_page(self, tab_id, url=None):
@@ -600,6 +620,46 @@ class Browser:
             tab.error = fallback
             self._publish(tab, "erreur")
         return tab.view(full=True)
+
+    def _reopen_chromium_tabs(self, snapshot):
+        for tid, url in snapshot:
+            tab = self.tabs.get(tid)
+            if not tab:
+                continue
+            try:
+                self.chromium.new_page(tid, url if re.match(r"^https?://", url or "") else None)
+            except BrowserError as e:
+                tab.error = str(e)
+
+    def _switch_headed(self, headed):
+        with self._lock:
+            snapshot = [(t.id, t.url) for t in self.tabs.values() if t.engine == "chromium"]
+        self.chromium.restart(headed)
+        self._reopen_chromium_tabs(snapshot)
+
+    def open_connect_window(self, url):
+        """Fenêtre Edge/Chrome visible, profil Milo, pour se connecter soi-même.
+        Google voit un navigateur normal utilisé par Maxence ; la session reste
+        ensuite dans Milo. Si Google bloque quand même, le secours reste
+        « Ouvrir dans mon navigateur ». Aucun envoi automatique."""
+        if not re.match(r"^https://", url or ""):
+            raise BrowserError("Adresse refusée : il faut une adresse https de page IA.")
+        self._switch_headed(True)
+        view = self.open(url, "chromium")
+        return {"ok": view["engine"] == "chromium", "tab": view, "engines": self.engines(),
+                "message": ("Une vraie fenêtre de navigateur vient de s'ouvrir sur votre PC, "
+                            "avec le profil de Milo : connectez-vous vous-même à votre compte "
+                            "dans cette fenêtre. Milo ne voit pas votre mot de passe. Quand "
+                            "c'est fait, cliquez « J'ai fini : revenir dans Milo » : la session "
+                            "restera dans Milo. Si Google refuse encore (« pas assez "
+                            "sécurisé »), utilisez « Ouvrir dans mon navigateur ».")}
+
+    def close_connect_window(self):
+        """Retour au navigateur intégré invisible, même profil : session gardée."""
+        self._switch_headed(False)
+        return {"ok": True, "engines": self.engines(),
+                "message": ("Fenêtre de connexion fermée, retour dans Milo : votre session "
+                            "reste dans le profil de Milo, sur ce PC.")}
 
     def test_chromium(self, url="https://example.com"):
         """Vérification réelle, sur clic de l'utilisateur : lancer le navigateur et ouvrir une vraie page."""

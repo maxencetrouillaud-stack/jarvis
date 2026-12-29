@@ -12,7 +12,7 @@ interface Tab {
 }
 interface BState {
   tabs: Tab[]; favorites: { id: number; url: string; title: string }[]; search_engine: string; web_search: boolean;
-  engines: { lecture: { available: boolean }; chromium: { available: boolean; reason: string; installed: boolean; channel: string; state: string; verified: boolean; channel_label: string } };
+  engines: { lecture: { available: boolean }; chromium: { available: boolean; reason: string; installed: boolean; channel: string; state: string; verified: boolean; channel_label: string; headed?: boolean } };
   install: { state: string; log: string[] };
 }
 const KEYS = new Set(["Enter", "Backspace", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Delete",
@@ -127,6 +127,20 @@ export function BrowserView({ toast, active, openUrl, openSide, askJarvis, goSet
     if (next === "telechargements") setDownloads(await api("GET", "/api/resources?kind=telechargement").catch(() => []));
     if (next === "pagesia") setAiPages(await api("GET", "/api/milo/ai-pages").catch(() => null));
   };
+  const connectInMilo = async (url: string) => {
+    try {
+      const out: any = await api("POST", "/api/browser/connect-window", { url });
+      await loadState(); if (out.tab?.id) { setCur(out.tab.id); setTab(out.tab); }
+      toast(out.message || "Fenêtre de connexion ouverte sur votre PC.");
+    } catch (e: any) { toast(e.message, "error"); }
+  };
+  const closeConnectWindow = async () => {
+    try {
+      const out: any = await api("POST", "/api/browser/connect-window/close", {});
+      await loadState(); if (cur) loadTab(cur);
+      toast(out.message || "Retour dans Milo, session gardée.");
+    } catch (e: any) { toast(e.message, "error"); }
+  };
   const dl = async (url: string) => {
     try { const r = await api<Resource>("POST", "/api/browser/download", { url }); toast(`Téléchargé dans le dossier de Milo : ${r.title}`); }
     catch (e: any) { toast(e.message, "error"); }
@@ -189,6 +203,9 @@ export function BrowserView({ toast, active, openUrl, openSide, askJarvis, goSet
             onClick={() => toggleSide(s)}><Icon name={{ historique: "history", favoris: "star", telechargements: "download" }[s]} /></button>))}
       </div>
 
+      {chromium?.headed && <div className="notice info slim"><Icon name="shield" size={15} />
+        <span>Fenêtre de connexion visible ouverte sur votre PC (profil de Milo) : connectez-vous vous-même dans cette fenêtre, Milo ne voit pas votre mot de passe. La session restera ensuite dans Milo.</span>
+        <button className="btn primary" onClick={closeConnectWindow}>J'ai fini : revenir dans Milo</button></div>}
       <div className="bbody">
         <div className="bpage">
           {!tab && <Home st={st} go={(u) => newTab(u)} goSettings={goSettings} />}
@@ -249,10 +266,18 @@ export function BrowserView({ toast, active, openUrl, openSide, askJarvis, goSet
             {side === "telechargements" && <><h4>Téléchargements</h4>{downloads.length === 0 && <p className="muted small">Aucun fichier téléchargé.</p>}
               {downloads.map((d) => <div key={d.id} className="bitem"><b>{d.title}</b><i>{fmtBytes(d.bytes)} · {fmtDate(d.created)} · {d.meta?.saved_to}</i></div>)}</>}
             {side === "pagesia" && <><h4>Pages IA</h4>
-              <p className="muted small">{aiPages?.note || "Une page par IA. Connectez-vous une fois à chaque compte : la session reste dans le profil du navigateur de Milo, sur ce PC. Milo ne voit ni ne stocke aucun mot de passe et n'envoie jamais rien tout seul."}</p>
+              <p className="muted small">{aiPages?.note || "Une page par IA. Connectez-vous une fois à chaque compte : la session reste sur ce PC. Milo ne voit ni ne stocke aucun mot de passe et n'envoie jamais rien tout seul."}</p>
+              <div className="notice info slim"><Icon name="shield" size={15} /><span>Pour vous connecter dans Milo même, cliquez « Se connecter dans Milo » : une vraie fenêtre Edge/Chrome s'ouvre sur votre PC avec le profil de Milo, vous vous connectez vous-même, et la session reste ensuite dans Milo. Google refuse parfois la connexion dans le navigateur intégré invisible (« pas assez sécurisé ») ; s'il bloque encore, le secours est « Ouvrir dans mon navigateur ».</span></div>
               {(aiPages?.pages || []).map((pg: any) => (
-                <button key={pg.id} className="bitem" onClick={() => newTab(pg.url, "chromium")} title={pg.url}>
-                  <b>{pg.label}</b><i>{pg.url.replace(/^https:\/\//, "")} · ouvrir et se connecter</i></button>))}
+                <div key={pg.id} className="bitem" title={pg.url}>
+                  <b>{pg.label}</b><i>{pg.url.replace(/^https:\/\//, "")}</i>
+                  <span className="row small">
+                    <button className="btn primary" onClick={() => connectInMilo(pg.url)}>Se connecter dans Milo</button>
+                    <button className="btn" onClick={() => newTab(pg.url, "chromium")}>Ouvrir dans Milo</button>
+                    <button className="btn" onClick={() => window.open(pg.url, "_blank", "noopener")}>Ouvrir dans mon navigateur</button>
+                  </span>
+                  {pg.prefer_system_browser && <i>Google : « Se connecter dans Milo » ouvre une vraie fenêtre visible avec le profil de Milo. Si Google bloque encore, secours : « Ouvrir dans mon navigateur ».</i>}
+                </div>))}
               <h4>Ajouter une autre IA</h4>
               <label>Nom<input className="input" value={newPage.label} placeholder="Ex. Mistral"
                 onChange={(e) => setNewPage({ ...newPage, label: e.target.value })} /></label>
