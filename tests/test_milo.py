@@ -1122,3 +1122,151 @@ class MiloProjectChatMigrationTest(unittest.TestCase):
         # Anciennes données intactes + migration idempotente (retour arrière possible)
         self.assertIsNotNone(ws.project(old["id"]))
         self.assertEqual(self.milo.migrate_legacy_projects(ws, store)["migrated"], 0)
+
+
+class MiloEdgeConnectorTest(unittest.TestCase):
+    """1.9.4 : connecteur Edge semi-automatique (extension + pont local)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name)
+        self.settings = Settings(home / "settings.json")
+        self.keys = SecretStore(home / "keys.json")
+        self.brain = FakeBrain(FREE_MODELS)
+        self.milo = Milo(self.settings, self.keys, self.brain, home)
+        project = self.milo.create("Crée une application de suivi")
+        self.pid = project["id"]
+        review = [t for t in project["tasks"] if t["type"] == "review"][0]
+        self.tid = review["id"]
+        self.milo.set_task_channel(self.pid, self.tid, "page", "anthropic")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _fake_extension(self, replies):
+        """Extension simulée : poll -> commande -> résultat, comme background.js."""
+        def run():
+            for reply in replies:
+                command = self.milo.edge_poll(5)
+                assert command, "commande Edge attendue"
+                self.milo.edge_result(command["id"], reply(command))
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        return t
+
+    def test_status_token_and_pairing(self):
+        st = self.milo.edge_status()
+        self.assertEqual(st["state"], "non_installe")
+        self.assertFalse(st["has_token"])
+        self.assertTrue(st["extension_folder"].endswith("web/extension")
+                        or st["extension_folder"].endswith("web\\extension"))
+        # Sans jeton : erreur claire, aucun envoi.
+        with self.assertRaisesRegex(ValueError, "non installé"):
+            self.milo.edge_send_task(self.pid, self.tid)
+        token = self.milo.edge_token(create=True)
+        self.assertTrue(self.milo.check_edge_token(token))
+        self.assertFalse(self.milo.check_edge_token("faux"))
+        self.assertFalse(self.milo.check_edge_token(""))
+        self.assertEqual(self.milo.edge_status()["state"], "non_appaire")
+        # Jeton créé mais Edge fermé : erreur claire, copier/coller proposé.
+        with self.assertRaisesRegex(ValueError, "non appairé ou Edge fermé"):
+            self.milo.edge_send_task(self.pid, self.tid)
+        # Régénération : l'ancien jeton meurt.
+        token2 = self.milo.edge_token(regenerate=True)
+        self.assertNotEqual(token, token2)
+        self.assertFalse(self.milo.check_edge_token(token))
+        self.assertTrue(self.milo.check_edge_token(token2))
+
+    def test_fill_then_fetch_flow_simulated(self):
+        self.milo.edge_token(create=True)
+        seen = []
+        def fill_reply(command):
+            seen.append(command)
+            self.assertEqual(command["action"], "fill")
+            self.assertEqual(command["provider"], "anthropic")
+            self.assertIn("application de suivi", command["prompt"])
+            return {"ok": True, "message": "Prompt rempli dans Edge : cliquez vous-même Envoyer."}
+        def fetch_reply(command):
+            seen.append(command)
+            self.assertEqual(command["action"], "fetch")
+            return {"ok": True, "result": "Revue de Claude via Edge : tout est cohérent, "
+                    "voici la version finale vérifiée et complète."}
+        ext = self._fake_extension([fill_reply, fetch_reply])
+        out = self.milo.edge_send_task(self.pid, self.tid)
+        self.assertIn("cliquez vous-même Envoyer", out["message"])
+        # Rempli mais pas envoyé : la tâche attend toujours Maxence.
+        task = [t for t in self.milo.get(self.pid)["tasks"] if t["id"] == self.tid][0]
+        self.assertEqual(task["status"], "à envoyer")
+        self.assertFalse(any(c.startswith(("anthropic:", "openai:")) for c in self.brain.calls))
+        out = self.milo.edge_fetch_task(self.pid, self.tid)
+        ext.join(5)
+        self.assertIn("Résultat récupéré depuis Edge", out["message"])
+        task = [t for t in self.milo.get(self.pid)["tasks"] if t["id"] == self.tid][0]
+        self.assertEqual(task["status"], "terminée")
+        self.assertEqual(task["manual_status"], "résultat reçu")
+        self.assertIn("via Edge", task["result"])
+        self.assertEqual(len(seen), 2)
+
+    def test_fetch_not_ready_and_extension_error(self):
+        self.milo.edge_token(create=True)
+        ext = self._fake_extension([
+            lambda c: {"ok": False, "message": "Réponse pas encore prête : l'IA répond encore."}])
+        with self.assertRaisesRegex(ValueError, "pas encore prête"):
+            self.milo.edge_fetch_task(self.pid, self.tid)
+        ext.join(5)
+        task = [t for t in self.milo.get(self.pid)["tasks"] if t["id"] == self.tid][0]
+        self.assertNotEqual(task["status"], "terminée")
+
+    def test_edge_api_routes_require_token(self):
+        class App:
+            settings = self.settings
+            milo = self.milo
+            remote_httpd = None
+            ws = None
+        with self.assertRaises(milo_api.Bad) as cm:
+            milo_api.handle_edge(App(), "GET", "/api/edge/poll", {"wait": ["0"]}, lambda: {}, "")
+        self.assertEqual(cm.exception.code, 401)
+        token = self.milo.edge_token(create=True)
+        out = milo_api.handle_edge(App(), "GET", "/api/edge/poll", {"wait": ["0"]}, lambda: {}, token)
+        self.assertTrue(out["ok"])
+        self.assertIsNone(out["command"])
+        self.assertEqual(self.milo.edge_status()["state"], "connecte")
+        # Routes UI : état + jeton affichage unique.
+        view = milo_api.handle(App(), "GET", "/api/milo/edge/status", {}, lambda: {})
+        self.assertIn("Connecteur Edge", view["label"])
+        with self.assertRaises(milo_api.Bad) as cm:
+            milo_api.handle(App(), "POST", "/api/milo/edge/token", {}, lambda: {})
+        self.assertEqual(cm.exception.code, 409)
+
+    def test_extension_manifest_permissions_minimal(self):
+        root = Path(__file__).resolve().parent.parent
+        manifest = json.loads((root / "web/extension/manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["manifest_version"], 3)
+        self.assertNotIn("<all_urls>", json.dumps(manifest))
+        self.assertNotIn("cookies", manifest["permissions"])
+        hosts = manifest["host_permissions"]
+        for site in ("claude.ai", "chatgpt.com", "gemini.google.com", "chat.qwen.ai", "127.0.0.1"):
+            self.assertTrue(any(site in h for h in hosts), site)
+        for name in ("background.js", "content.js", "popup.html", "popup.js"):
+            self.assertTrue((root / "web/extension" / name).is_file(), name)
+        content = (root / "web/extension/content.js").read_text(encoding="utf-8")
+        background = (root / "web/extension/background.js").read_text(encoding="utf-8")
+        # Jamais d'envoi automatique : aucun clic sur un bouton Envoyer.
+        self.assertNotIn(".click()", content)
+        self.assertIn("jamais cliquer Envoyer", content)
+        self.assertIn("/api/edge/poll", background)
+        self.assertIn("X-Milo-Edge-Token", background)
+        # Livrée par la mise à jour depuis 1.9.3 (web/ est déjà autorisé).
+        from jarvis_core.updater import build_manifest, safe_path
+        m = build_manifest(root, "1.9.4")
+        self.assertIn("web/extension/manifest.json", m["files"])
+        self.assertEqual(safe_path("web/extension/background.js"), "web/extension/background.js")
+        # UI : état, notice d'installation, boutons par tâche.
+        browser_ui = (root / "ui/browser.tsx").read_text(encoding="utf-8")
+        for label in ("Connecteur Edge", "edge://extensions", "Mode développeur",
+                      "Charger l'extension décompressée", "jeton d'appairage"):
+            self.assertIn(label, browser_ui)
+        milo_ui = (root / "ui/milo.tsx").read_text(encoding="utf-8")
+        self.assertIn("Envoyer dans Edge", milo_ui)
+        self.assertIn("Récupérer le résultat", milo_ui)
+        self.assertIn("Copier le prompt", milo_ui)  # repli manuel toujours là

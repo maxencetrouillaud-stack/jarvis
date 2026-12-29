@@ -79,6 +79,17 @@ def handle(app, method, path, q, body):
             return milo.add_ai_page(str(b.get("label") or ""), str(b.get("url") or ""))
         except ValueError as e:
             raise Bad(400, str(e)) from None
+    # Connecteur Edge (1.9.4) : état + jeton d'appairage (affichage unique).
+    if path == "/api/milo/edge/status" and method == "GET":
+        return milo.edge_status()
+    if path == "/api/milo/edge/token" and method == "POST":
+        b = body() or {}
+        if milo.edge_token() and not b.get("regenerate"):
+            raise Bad(409, "Un jeton d'appairage Edge existe déjà : il ne peut pas être "
+                           "réaffiché. Régénérez-en un nouveau si besoin (l'ancien "
+                           "cessera de fonctionner, recollez le nouveau dans l'extension).")
+        token = milo.edge_token(create=True, regenerate=bool(b.get("regenerate")))
+        return {"token": token, "has_token": True, "edge": milo.edge_status()}
     if path == "/api/milo/import" and method == "POST":
         b = body()
         try:
@@ -91,7 +102,7 @@ def handle(app, method, path, q, body):
         if b.get("launch"):
             milo.run_async(project["id"])
         return milo.project_detail(project["id"], sign=sign)
-    m = re.match(r"^/api/milo/projects/([\w-]+)/tasks/([\w-]+)/(channel|prepare|sent|fetch|result)$", path)
+    m = re.match(r"^/api/milo/projects/([\w-]+)/tasks/([\w-]+)/(channel|prepare|sent|fetch|result|edge-send|edge-fetch)$", path)
     if m and method == "POST":
         pid, task_id, action = m.groups()
         b = body() or {}
@@ -103,6 +114,18 @@ def handle(app, method, path, q, body):
                 return milo.prepare_task(pid, task_id)
             elif action == "fetch":
                 return milo.prepare_task(pid, task_id, fetch=True)
+            elif action == "edge-send":
+                return milo.edge_send_task(pid, task_id)
+            elif action == "edge-fetch":
+                out = milo.edge_fetch_task(pid, task_id)
+                project = out["project"]
+                done = {t["id"] for t in project["tasks"] if t["status"].startswith("terminée")}
+                if any(t.get("channel") != "page" and t["status"] in ("à faire", "échec")
+                       and all(d in done for d in t["depends_on"]) for t in project["tasks"]):
+                    milo.run_async(pid)
+                detail = milo.project_detail(pid, sign=sign)
+                detail["edge_message"] = out["message"]
+                return detail
             elif action == "sent":
                 milo.mark_task_sent(pid, task_id)
             elif action == "result":
@@ -178,3 +201,30 @@ def handle(app, method, path, q, body):
                  else milo.remote_token(create=True))
         return {"token": token, "has_token": True}
     return None
+
+
+def handle_edge(app, method, path, q, body, presented_token):
+    """Pont de l'extension Edge : routes /api/edge/*, jeton d'appairage requis.
+
+    Appelées uniquement par l'extension installée dans l'Edge de Maxence,
+    sur 127.0.0.1 (garde d'hôte/origine dans server.py). Aucune commande
+    n'existe sans un clic explicite dans Milo ; l'extension ne fait que
+    remplir un prompt ou lire la dernière réponse visible, sur demande.
+    """
+    milo = app.milo
+    if not milo.check_edge_token(presented_token):
+        raise Bad(401, "Jeton d'appairage Edge invalide ou absent : recollez le jeton "
+                       "affiché dans Milo (Pages IA) dans l'extension.")
+    if path == "/api/edge/poll" and method == "GET":
+        try:
+            wait = float((q.get("wait") or ["20"])[0])
+        except (TypeError, ValueError):
+            wait = 20
+        command = milo.edge_poll(wait)
+        return {"ok": True, "app": "milo", "command": command}
+    if path == "/api/edge/result" and method == "POST":
+        b = body() or {}
+        if not b.get("command_id"):
+            raise Bad(400, "command_id manquant.")
+        return milo.edge_result(str(b["command_id"]), b)
+    raise Bad(404, "Route Edge inconnue.")
