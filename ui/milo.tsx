@@ -104,7 +104,7 @@ function SitePanel({ sites, idx, setIdx, onClose }: any) {
  *  entre les IA, choisit le niveau de modèle selon la difficulté et tient le budget.
  *  Vue globale : tous les projets et tout ce que les IA produisent (réponses,
  *  images, fichiers, résumé) sont regroupés ici, au même endroit. */
-export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
+export function MiloView({ toast, active, openUrl }: { toast: Toast; active: boolean; openUrl?: (url: string) => void }) {
   const [idea, setIdea] = useState("");
   const [plan, setPlan] = useState<any>(null);
   const [projects, setProjects] = useState<any[]>([]);
@@ -114,6 +114,39 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
   const [panelOpen, setPanelOpen] = useState(true);
   const [fileSite, setFileSite] = useState<any>(null);
   const [busy, setBusy] = useState(false);
+  const [prompts, setPrompts] = useState<Record<string, string>>({});
+  const [pastes, setPastes] = useState<Record<string, string>>({});
+  const [imp, setImp] = useState({ title: "", content: "", github_url: "" });
+  const [impFile, setImpFile] = useState<any>(null);
+  const [agents, setAgents] = useState<any>(null);
+  const [agentForm, setAgentForm] = useState({ name: "", kind: "daily", time: "18:30",
+    interval_minutes: 60, type: "game_packs", url: "", text: "" });
+  const loadAgents = () => api<any>("GET", "/api/milo/agents").then(setAgents).catch(() => {});
+  useEffect(() => { if (active) loadAgents(); }, [active]);
+  const agentAction = async (id: string, action: string, body: any = {}) => {
+    try {
+      const out: any = await api("POST", `/api/milo/agents/${id}/${action}`, body);
+      if (action === "run") {
+        if (out.open_url && openUrl) openUrl(out.open_url);
+        toast(out.message || "Agent exécuté.");
+        loadAgents(); loadList();
+      } else setAgents(out);
+    } catch (e: any) { toast(e.message, "error"); }
+  };
+  const createAgent = async () => {
+    const f = agentForm;
+    const action: any = { type: f.type, url: f.url, irreversible: f.type === "game_packs" };
+    if (f.type === "prepare_prompt") action.prompt = f.text;
+    if (f.type === "launch_project") action.project_idea = f.text;
+    if (f.type === "remind") action.message = f.text;
+    try {
+      setAgents(await api("POST", "/api/milo/agents", {
+        name: f.name,
+        schedule: { kind: f.kind, time: f.time, interval_minutes: Number(f.interval_minutes) },
+        action }));
+      toast("Agent planifié créé.");
+    } catch (e: any) { toast(e.message, "error"); }
+  };
 
   const loadList = () => api<any[]>("GET", "/api/milo/projects").then(setProjects).catch(() => {});
   const loadCur = (id: string) => api<any>("GET", `/api/milo/projects/${id}`).then(setCur).catch(() => {});
@@ -158,6 +191,42 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
     catch (e: any) { toast(e.message, "error"); }
   };
 
+  const readFile = (f: File) => new Promise<any>((resolve) => {
+    const r = new FileReader();
+    r.onload = () => resolve({ filename: f.name, data_url: String(r.result || "") });
+    r.onerror = () => resolve(null);
+    r.readAsDataURL(f);
+  });
+  const taskAction = async (t: any, action: string, body: any = {}) => {
+    try {
+      const out: any = await api("POST", `/api/milo/projects/${cur.id}/tasks/${t.id}/${action}`, body);
+      if (action === "prepare" || action === "fetch") {
+        setPrompts((x) => ({ ...x, [t.id]: out.prompt || "" }));
+        if (out.page_url && openUrl) openUrl(out.page_url);
+        toast(out.message || "Prompt préparé.");
+        if (action === "fetch") setTimeout(() => document.getElementById(`paste-${t.id}`)?.focus(), 300);
+        loadCur(cur.id);
+      } else { setCur(out); loadList(); }
+      return out;
+    } catch (e: any) { toast(e.message, "error"); return null; }
+  };
+  const copyPrompt = async (t: any) => {
+    const text = prompts[t.id] || t.prompt || "";
+    try { await navigator.clipboard.writeText(text); toast("Prompt copié : collez-le dans la page de l'IA, puis envoyez vous-même."); }
+    catch { toast("Copie impossible ici : sélectionnez le texte du prompt et copiez-le.", "error"); }
+  };
+  const importProject = async () => {
+    setBusy(true);
+    try {
+      const body: any = { ...imp };
+      if (impFile) { body.filename = impFile.filename; body.data_url = impFile.data_url; }
+      const p: any = await api("POST", "/api/milo/import", body);
+      setCur(p); setPreview(null); setSiteIdx(0); setPanelOpen(true); loadList();
+      toast("Projet importé : Milo a résumé son état et proposé les prochaines tâches.");
+    } catch (e: any) { toast(e.message, "error"); }
+    setBusy(false);
+  };
+
   const giveFeedback = async (t: any, rating: string) => {
     try { setCur(await api("POST", `/api/milo/projects/${cur.id}/feedback`, { task_id: t.id, rating }));
       toast(rating === "bien" ? "Noté, merci : Milo s'en souviendra." : "Noté : Milo évitera ce modèle pour ce type de tâche si ça se répète."); }
@@ -170,6 +239,44 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
         {t.provider ? `${PROVIDER_LABELS[t.provider] || t.provider} (${t.model})` : "aucune IA disponible"} ·{" "}
         estimé {money(t.estimate_usd)}{inProject && t.cost_usd ? ` · coût ${money(t.cost_usd)}` : ""}</i>
       {t.why && <small className="muted">{t.why}</small>}
+      {inProject && cur && !String(t.status || "").startsWith("terminée") &&
+        (t.candidates || []).some((c: any) => c.channel === "page") &&
+        (t.candidates || []).some((c: any) => (c.channel || "api") === "api") && (
+        <span className="row small"><span className="muted">Canal :</span>
+          <select className="select" value={t.channel || "api"} aria-label="Canal de la tâche : API ou page IA"
+            onChange={(e) => taskAction(t, "channel", { channel: e.target.value })}>
+            <option value="api">API (automatique)</option>
+            <option value="page">Page IA (envoi manuel, coût API 0)</option>
+          </select></span>)}
+      {inProject && cur && t.channel === "page" && !String(t.status || "").startsWith("terminée") && (
+        <div className="milo-manual">
+          <small className="muted">Page IA {PROVIDER_LABELS[t.provider] || t.provider} · état : {t.manual_status || t.status}.
+            Milo prépare le prompt, vous décidez d'envoyer : aucun envoi automatique, aucune lecture de votre compte.</small>
+          <span className="row small">
+            <button className="btn" onClick={() => taskAction(t, "prepare")}>Préparer l'envoi</button>
+            <button className="btn" onClick={() => copyPrompt(t)}>Copier le prompt</button>
+            <button className="btn" onClick={() => taskAction(t, "sent")}>J'ai envoyé</button>
+            <button className="btn" onClick={() => taskAction(t, "fetch")}>Va chercher le résultat</button>
+          </span>
+          <label>Prompt exact préparé par Milo
+            <textarea className="input" rows={5} readOnly value={prompts[t.id] ?? t.prompt ?? ""}
+              placeholder="Cliquez « Préparer l'envoi » pour voir le prompt exact." /></label>
+          <label>Coller le résultat de l'IA
+            <textarea id={`paste-${t.id}`} className="input" rows={5} value={pastes[t.id] || ""}
+              onChange={(e) => setPastes((x) => ({ ...x, [t.id]: e.target.value }))}
+              placeholder="Collez ici le texte ou le code reçu dans la page de l'IA…" /></label>
+          <span className="row small">
+            <label className="btn">Importer un fichier résultat
+              <input type="file" hidden onChange={async (e) => {
+                const f = e.target.files?.[0]; if (!f) return;
+                const got = await readFile(f);
+                if (got) taskAction(t, "result", { result: pastes[t.id] || "", ...got });
+              }} /></label>
+            <button className="btn primary" disabled={!(pastes[t.id] || "").trim()}
+              onClick={() => taskAction(t, "result", { result: pastes[t.id] || "" })}>
+              Donner le résultat à Milo</button>
+          </span>
+        </div>)}
       {t.status && <small className="muted">État : {t.status}{t.error ? ` — ${t.error}` : ""}</small>}
       {t.result && <details open={inProject}><summary>Résultat de {PROVIDER_LABELS[t.provider] || t.provider || "l'IA"}</summary>
         <Markdown text={t.result} /></details>}
@@ -210,10 +317,113 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
         </div>
         {plan && <>
           <p className="muted small">Plan calculé par : {plan.planner}. Estimation totale :{" "}
-            <b>{money(plan.estimate_usd)}</b>{plan.free_mode ? " (mode gratuit : local + paliers gratuits, Claude et ChatGPT en pause)" : ` (plafond projet : ${plan.budget_usd} $)`}.</p>
+            <b>{money(plan.estimate_usd)}</b>{plan.free_mode ? " (mode gratuit : local + paliers gratuits ; Claude et ChatGPT seulement via leur page IA, en envoi manuel, coût API 0)" : ` (plafond projet : ${plan.budget_usd} $)`}.</p>
           {plan.learning_notes?.length > 0 && <p className="muted small">Appris de l'historique : {plan.learning_notes.join(" ")}</p>}
           <div className="plist">{plan.tasks.map((t: any) => taskRow(t, false))}</div>
         </>}
+      </div>
+
+      <div className="card">
+        <h3>Importer un projet commencé</h3>
+        <p className="muted small">Un projet Claude commencé et plus assez de tokens Claude pour le finir ?
+          Apportez-le à Milo : collez le code ou le texte d'un artefact, importez un fichier ou un ZIP,
+          ou donnez l'adresse d'un dépôt GitHub. Milo analyse ce qui existe sur ce PC, résume l'état du
+          projet en français simple, propose les prochaines tâches réparties selon les points forts
+          (API gratuites ou pages IA en envoi manuel), puis assemble le résultat final à droite.
+          Aucune lecture automatique de votre compte Claude : c'est vous qui apportez le projet.</p>
+        <label>Titre du projet<input className="input" value={imp.title}
+          onChange={(e) => setImp({ ...imp, title: e.target.value })} placeholder="Ex. Mon jeu de vélo" /></label>
+        <label>Coller le code ou le texte du projet
+          <textarea className="input" rows={5} value={imp.content}
+            onChange={(e) => setImp({ ...imp, content: e.target.value })}
+            placeholder="Collez ici l'artefact Claude ou le code commencé…" /></label>
+        <div className="row">
+          <label className="btn">Choisir un fichier ou un ZIP
+            <input type="file" hidden onChange={async (e) => {
+              const f = e.target.files?.[0]; if (!f) return;
+              setImpFile(await readFile(f)); toast(`Fichier prêt à importer : ${f.name}`);
+            }} /></label>
+          {impFile && <span className="muted small">{impFile.filename}</span>}
+        </div>
+        <label>Ou adresse GitHub du dépôt<input className="input" value={imp.github_url}
+          onChange={(e) => setImp({ ...imp, github_url: e.target.value })}
+          placeholder="https://github.com/compte/depot" /></label>
+        <div className="row">
+          <button className="btn primary" disabled={busy || !(imp.content.trim() || impFile || imp.github_url.trim())}
+            onClick={importProject}>Importer et proposer les prochaines tâches</button>
+        </div>
+      </div>
+
+
+      <div className="card">
+        <h3>Agents planifiés</h3>
+        <p className="muted small">Comme des tâches planifiées : donnez un nom, un horaire et une action.
+          Milo peut ouvrir une page, préparer un prompt, lancer un projet ou vous rappeler tout seul.
+          Pour un jeu, par exemple ouvrir vos packs : Milo prépare, ouvre la bonne page et vous demande
+          de confirmer — c'est vous qui cliquez, Milo ne dépense rien à votre place. Si le jeu interdit
+          l'automatisation, respectez ses règles.</p>
+        <label>Nom de l'agent<input className="input" value={agentForm.name}
+          onChange={(e) => setAgentForm({ ...agentForm, name: e.target.value })}
+          placeholder="Ex. Ouvrir mes packs du soir" /></label>
+        <div className="row">
+          <label>Fréquence<select className="select" value={agentForm.kind}
+            onChange={(e) => setAgentForm({ ...agentForm, kind: e.target.value })}>
+            <option value="daily">Tous les jours</option>
+            <option value="weekly">Toutes les semaines</option>
+            <option value="interval">Toutes les X minutes</option>
+            <option value="manual">Seulement quand je clique</option>
+          </select></label>
+          {(agentForm.kind === "daily" || agentForm.kind === "weekly") &&
+            <label>Heure<input className="input" type="time" value={agentForm.time}
+              onChange={(e) => setAgentForm({ ...agentForm, time: e.target.value })} /></label>}
+          {agentForm.kind === "interval" &&
+            <label>Minutes<input className="input" type="number" min={5} value={agentForm.interval_minutes}
+              onChange={(e) => setAgentForm({ ...agentForm, interval_minutes: Number(e.target.value) })} /></label>}
+          <label>Action<select className="select" value={agentForm.type}
+            onChange={(e) => setAgentForm({ ...agentForm, type: e.target.value })}>
+            <option value="game_packs">Jeu : préparer l'ouverture des packs (confirmation demandée)</option>
+            <option value="open_page">Ouvrir une page</option>
+            <option value="prepare_prompt">Préparer un prompt</option>
+            <option value="launch_project">Lancer un projet Milo</option>
+            <option value="remind">Me rappeler</option>
+          </select></label>
+        </div>
+        {(agentForm.type === "game_packs" || agentForm.type === "open_page") &&
+          <label>Adresse de la page (https)<input className="input" value={agentForm.url}
+            onChange={(e) => setAgentForm({ ...agentForm, url: e.target.value })}
+            placeholder="https://le-site-du-jeu.example/packs" /></label>}
+        {agentForm.type !== "game_packs" && agentForm.type !== "open_page" &&
+          <label>{agentForm.type === "launch_project" ? "Idée du projet à lancer" :
+                  agentForm.type === "prepare_prompt" ? "Prompt à préparer" : "Message du rappel"}
+            <textarea className="input" rows={3} value={agentForm.text}
+              onChange={(e) => setAgentForm({ ...agentForm, text: e.target.value })} /></label>}
+        <div className="row">
+          <button className="btn primary" disabled={!agentForm.name.trim()} onClick={createAgent}>
+            Créer l'agent planifié</button>
+        </div>
+        {(agents?.agents || []).length === 0 && <p className="muted small">Aucun agent planifié pour le moment.</p>}
+        <div className="plist">{(agents?.agents || []).map((a: any) => (
+          <div key={a.id} className="bitem">
+            <b>{a.name}</b>
+            <i>{a.enabled ? "actif" : "en pause"} · {a.schedule.kind}
+              {a.schedule.time ? ` à ${a.schedule.time}` : ""}
+              {a.next_run ? ` · prochaine fois : ${fmtDate(a.next_run)}` : ""}
+              {a.last_run ? ` · dernière fois : ${fmtDate(a.last_run)}` : ""}</i>
+            {a.awaiting_confirmation && <small className="muted">
+              En attente de votre confirmation : action dans un compte ou un jeu, Milo ne la fait pas tout seul.</small>}
+            {(a.log || []).slice(-3).map((l: any, i: number) => (
+              <small key={i} className="muted">{fmtDate(l.at)} — {l.status} : {l.message}</small>))}
+            <span className="row small">
+              <button className="btn" onClick={() => agentAction(a.id, "run")}>Lancer maintenant</button>
+              {a.awaiting_confirmation &&
+                <button className="btn primary" onClick={() => agentAction(a.id, "run", { confirm: true })}>
+                  Confirmer et ouvrir la page</button>}
+              {a.enabled
+                ? <button className="btn" onClick={() => agentAction(a.id, "pause")}>Pause</button>
+                : <button className="btn" onClick={() => agentAction(a.id, "resume")}>Reprendre</button>}
+              <button className="btn" onClick={() => agentAction(a.id, "delete")}>Supprimer</button>
+            </span>
+          </div>))}</div>
       </div>
 
       <div className="card">
@@ -238,6 +448,12 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
         <p className="muted small">État : {cur.status} · estimé {money(cur.estimate_usd)} ·
           dépensé {money(cur.spent_usd)} · créé le {fmtDate(cur.created)} · mis à jour le {fmtDate(cur.updated)}</p>
         <Progress p={cur.progress} />
+        {cur.import_summary && <div className="milo-resume">
+          <h4>État du projet importé{cur.import_source ? ` (${cur.import_source})` : ""}</h4>
+          <p className="small">{cur.import_summary}</p>
+          <p className="muted small">Prochaines tâches proposées ci-dessous, réparties selon les points forts.
+            Lancez les tâches automatiques, ou basculez une tâche en page IA pour l'envoyer vous-même.</p>
+        </div>}
         {cur.final?.message && <div className="milo-resume">
           <h4>Résultat final assemblé par Milo</h4>
           <p className="small">{cur.final.message}</p>
@@ -278,8 +494,8 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
         <div className="row">
           {cur.status === "en attente de validation" &&
             <button className="btn primary" onClick={() => resume(true)}>Valider l'étape coûteuse et continuer</button>}
-          {["partiel", "en pause", "arrêté (budget)"].includes(cur.status) &&
-            <button className="btn" onClick={() => resume()}>Reprendre</button>}
+          {["partiel", "en pause", "arrêté (budget)", "planifié", "en attente d'envoi manuel"].includes(cur.status) &&
+            <button className="btn" onClick={() => resume()}>Lancer / reprendre les tâches automatiques</button>}
         </div>
         </div>
         {panelOpen && (fileSite || cur.html_previews?.length > 0) &&

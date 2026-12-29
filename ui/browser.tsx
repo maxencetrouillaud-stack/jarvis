@@ -27,7 +27,9 @@ export function BrowserView({ toast, active, openUrl, askJarvis, goSettings }: {
   const [cur, setCur] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab | null>(null);
   const [addr, setAddr] = useState("");
-  const [side, setSide] = useState<"" | "historique" | "favoris" | "telechargements" | "agent">("");
+  const [side, setSide] = useState<"" | "historique" | "favoris" | "telechargements" | "agent" | "pagesia">("");
+  const [aiPages, setAiPages] = useState<any>(null);
+  const [newPage, setNewPage] = useState({ label: "", url: "" });
   const [history, setHistory] = useState<any[]>([]);
   const [downloads, setDownloads] = useState<Resource[]>([]);
   const [agentLog, setAgentLog] = useState<any[]>([]);
@@ -122,6 +124,7 @@ export function BrowserView({ toast, active, openUrl, askJarvis, goSettings }: {
     if (next === "historique") setHistory(await api("GET", "/api/browser/history").catch(() => []));
     if (next === "telechargements") setDownloads(await api("GET", "/api/resources?kind=telechargement").catch(() => []));
     if (next === "agent") setAgentLog(await api("GET", "/api/agents/log?limit=60").catch(() => []));
+    if (next === "pagesia") setAiPages(await api("GET", "/api/milo/ai-pages").catch(() => null));
   };
   const dl = async (url: string) => {
     try { const r = await api<Resource>("POST", "/api/browser/download", { url }); toast(`Téléchargé dans le dossier de Milo : ${r.title}`); }
@@ -175,6 +178,9 @@ export function BrowserView({ toast, active, openUrl, askJarvis, goSettings }: {
         <button className="icon-btn" aria-label="Ouvrir dans le navigateur du PC" title="Ouvrir dans votre navigateur habituel" disabled={!tab || !/^https?:/.test(tab.url)} onClick={() => tab && window.open(tab.url, "_blank", "noopener")}><Icon name="external" /></button>
         <button className="icon-btn" aria-label="Plein écran" onClick={() => box.current?.requestFullscreen?.()}><Icon name="expand" /></button>
         <span className="sep" />
+        <button className={`btn ${side === "pagesia" ? "primary" : ""}`} aria-pressed={side === "pagesia"}
+          title="Pages IA : Claude, ChatGPT, Gemini, Qwen — connectez-vous une fois, la session reste"
+          onClick={() => openSide("pagesia")}>Pages IA</button>
         {(["historique", "favoris", "telechargements", "agent"] as const).map((s) => (
           <button key={s} className={`icon-btn ${side === s ? "on" : ""}`} aria-pressed={side === s}
             aria-label={{ historique: "Historique", favoris: "Liste des favoris", telechargements: "Téléchargements", agent: "Actions des agents" }[s]}
@@ -241,6 +247,20 @@ export function BrowserView({ toast, active, openUrl, askJarvis, goSettings }: {
               {(st?.favorites || []).map((f) => <button key={f.id} className="bitem" onClick={() => go(f.url)} title={f.url}><b>{f.title}</b><i>{f.url.replace(/^https?:\/\//, "")}</i></button>)}</>}
             {side === "telechargements" && <><h4>Téléchargements</h4>{downloads.length === 0 && <p className="muted small">Aucun fichier téléchargé.</p>}
               {downloads.map((d) => <div key={d.id} className="bitem"><b>{d.title}</b><i>{fmtBytes(d.bytes)} · {fmtDate(d.created)} · {d.meta?.saved_to}</i></div>)}</>}
+            {side === "pagesia" && <><h4>Pages IA</h4>
+              <p className="muted small">{aiPages?.note || "Une page par IA. Connectez-vous une fois à chaque compte : la session reste dans le profil du navigateur de Milo, sur ce PC. Milo ne voit ni ne stocke aucun mot de passe et n'envoie jamais rien tout seul."}</p>
+              {(aiPages?.pages || []).map((pg: any) => (
+                <button key={pg.id} className="bitem" onClick={() => newTab(pg.url, "chromium")} title={pg.url}>
+                  <b>{pg.label}</b><i>{pg.url.replace(/^https:\/\//, "")} · ouvrir et se connecter</i></button>))}
+              <h4>Ajouter une autre IA</h4>
+              <label>Nom<input className="input" value={newPage.label} placeholder="Ex. Mistral"
+                onChange={(e) => setNewPage({ ...newPage, label: e.target.value })} /></label>
+              <label>Adresse https<input className="input" value={newPage.url} placeholder="https://…"
+                onChange={(e) => setNewPage({ ...newPage, url: e.target.value })} /></label>
+              <button className="btn" disabled={!newPage.label.trim() || !newPage.url.trim()} onClick={async () => {
+                try { setAiPages(await api("POST", "/api/milo/ai-pages", newPage)); setNewPage({ label: "", url: "" }); toast("Page IA ajoutée."); }
+                catch (e: any) { toast(e.message, "error"); }
+              }}>Ajouter cette page IA</button></>}
             {side === "agent" && <><h4>Actions des agents</h4>{agentLog.map((l: any, i) => <div key={l.id || l.log_id || i} className={`bitem log ${l.ok === false || l.ok === 0 ? "bad" : ""}`}><b>{l.action}</b><i>{l.agent}{l.detail ? ` — ${String(l.detail).slice(0, 120)}` : ""}</i></div>)}</>}
           </aside>
         )}

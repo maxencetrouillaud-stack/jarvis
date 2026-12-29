@@ -58,6 +58,84 @@ def handle(app, method, path, q, body):
             if not detail:
                 raise Bad(404, "Projet Milo introuvable.")
             return detail
+    # Pages IA semi-automatiques : liste, ajout (nom + adresse https seulement,
+    # jamais de mot de passe), préparation d'envoi, résultat rapporté par
+    # Maxence. Aucune route ne lit un compte ni n'envoie quoi que ce soit.
+    if path == "/api/milo/ai-pages" and method == "GET":
+        return milo.ai_pages()
+    if path == "/api/milo/ai-pages" and method == "POST":
+        b = body()
+        try:
+            return milo.add_ai_page(str(b.get("label") or ""), str(b.get("url") or ""))
+        except ValueError as e:
+            raise Bad(400, str(e)) from None
+    if path == "/api/milo/import" and method == "POST":
+        b = body()
+        try:
+            project = milo.import_project(
+                title=str(b.get("title") or ""), content=str(b.get("content") or ""),
+                filename=str(b.get("filename") or ""), data_url=str(b.get("data_url") or ""),
+                github_url=str(b.get("github_url") or ""))
+        except ValueError as e:
+            raise Bad(400, str(e)) from None
+        if b.get("launch"):
+            milo.run_async(project["id"])
+        return milo.project_detail(project["id"], sign=sign)
+    m = re.match(r"^/api/milo/projects/([\w-]+)/tasks/([\w-]+)/(channel|prepare|sent|fetch|result)$", path)
+    if m and method == "POST":
+        pid, task_id, action = m.groups()
+        b = body() or {}
+        try:
+            if action == "channel":
+                milo.set_task_channel(pid, task_id, str(b.get("channel") or ""),
+                                      str(b.get("provider") or ""))
+            elif action == "prepare":
+                return milo.prepare_task(pid, task_id)
+            elif action == "fetch":
+                return milo.prepare_task(pid, task_id, fetch=True)
+            elif action == "sent":
+                milo.mark_task_sent(pid, task_id)
+            elif action == "result":
+                milo.submit_task_result(pid, task_id, str(b.get("result") or ""),
+                                        str(b.get("filename") or ""), str(b.get("data_url") or ""))
+                # Les tâches API qui attendaient ce morceau repartent toutes seules ;
+                # les tâches page IA, elles, attendent toujours Maxence.
+                project = milo.get(pid)
+                done = {t["id"] for t in project["tasks"] if t["status"].startswith("terminée")}
+                if any(t.get("channel") != "page" and t["status"] in ("à faire", "échec")
+                       and all(d in done for d in t["depends_on"]) for t in project["tasks"]):
+                    milo.run_async(pid)
+        except ValueError as e:
+            raise Bad(400, str(e)) from None
+        return milo.project_detail(pid, sign=sign)
+    # Agents planifiés : création, pause, suppression, exécution. Une action
+    # irréversible (packs, dépense dans un jeu) exige confirm=true explicite,
+    # et même alors Milo ouvre seulement la page : Maxence clique lui-même.
+    if path == "/api/milo/agents" and method == "GET":
+        return milo.agents_view()
+    if path == "/api/milo/agents" and method == "POST":
+        b = body()
+        try:
+            milo.create_agent(str(b.get("name") or ""), b.get("schedule") or {}, b.get("action") or {})
+        except ValueError as e:
+            raise Bad(400, str(e)) from None
+        return milo.agents_view()
+    m = re.match(r"^/api/milo/agents/([\w-]+)/(pause|resume|delete|run)$", path)
+    if m and method == "POST":
+        agent_id, action = m.groups()
+        b = body() or {}
+        try:
+            if action == "pause":
+                milo.set_agent_enabled(agent_id, False)
+            elif action == "resume":
+                milo.set_agent_enabled(agent_id, True)
+            elif action == "delete":
+                milo.delete_agent(agent_id)
+            elif action == "run":
+                return milo.run_agent(agent_id, confirm=bool(b.get("confirm")))
+        except ValueError as e:
+            raise Bad(400, str(e)) from None
+        return milo.agents_view()
     if path == "/api/milo/learning" and method == "GET":
         return milo.learning()
     if path == "/api/milo/strengths" and method == "GET":

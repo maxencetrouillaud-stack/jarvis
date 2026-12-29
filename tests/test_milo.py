@@ -1,6 +1,9 @@
 """Tests du mode chef de projet Milo : aucun appel réseau, aucune vraie clé."""
+import base64
+import io
 import json
 import sys
+import zipfile
 import tempfile
 import threading
 import unittest
@@ -769,3 +772,258 @@ class MiloStrengthsTest(unittest.TestCase):
         self.assertIn("milo_strengths", panels)
         milo_ui = (root / "ui" / "milo.tsx").read_text(encoding="utf-8")
         self.assertIn("t.why", milo_ui)
+
+
+class MiloAiPagesImportTest(unittest.TestCase):
+    """0.8.8 : pages IA semi-automatiques + import d'un projet commencé."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name)
+        self.settings = Settings(home / "settings.json")  # mode gratuit par défaut
+        self.keys = SecretStore(home / "keys.json")
+        self.brain = FakeBrain(FREE_MODELS)
+        self.milo = Milo(self.settings, self.keys, self.brain, home)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_ai_pages_listed_addable_no_password(self):
+        view = self.milo.ai_pages()
+        urls = {p["label"]: p["url"] for p in view["pages"]}
+        self.assertEqual(urls["Claude"], "https://claude.ai/new")
+        self.assertEqual(urls["ChatGPT"], "https://chatgpt.com/")
+        self.assertEqual(urls["Gemini"], "https://gemini.google.com/app")
+        self.assertEqual(urls["Qwen"], "https://chat.qwen.ai/")
+        self.assertIn("mot de passe", view["note"])
+        view = self.milo.add_ai_page("Mistral", "https://chat.mistral.ai/")
+        self.assertIn("Mistral", [p["label"] for p in view["pages"]])
+        with self.assertRaises(ValueError):
+            self.milo.add_ai_page("Faux", "http://example.com/")
+        with self.assertRaises(ValueError):
+            self.milo.add_ai_page("Faux", "https://user:secret@example.com/")
+        saved = json.dumps(self.settings.all())
+        self.assertNotIn("secret", saved)
+        self.assertNotIn("password", saved.lower())
+        # Session persistante : profil navigateur sur le PC, déjà en place.
+        root = Path(__file__).resolve().parent.parent
+        self.assertIn("launch_persistent_context", (root / "jarvis_core/browser.py").read_text(encoding="utf-8"))
+        self.assertIn("browser-profile", (root / "jarvis_core/browser.py").read_text(encoding="utf-8"))
+        self.assertIn("Pages IA", (root / "ui/browser.tsx").read_text(encoding="utf-8"))
+
+    def test_manual_page_task_no_auto_send_then_result_assembled(self):
+        plan = self.milo.plan("Crée une application de suivi")
+        review = [t for t in plan["tasks"] if t["type"] == "review"][0]
+        channels = {(c["channel"], c["provider"]) for c in review["candidates"]}
+        self.assertIn(("page", "anthropic"), channels)   # Claude via sa page, sans crédits API
+        self.assertTrue(any(c == "api" for c, _ in channels))
+        project = self.milo.create("Crée une application de suivi")
+        review = [t for t in project["tasks"] if t["type"] == "review"][0]
+        self.milo.set_task_channel(project["id"], review["id"], "page", "anthropic")
+        done = self.milo.run(project["id"])
+        # Aucun envoi automatique : Claude n'est jamais appelé par l'API.
+        self.assertFalse(any(c.startswith(("anthropic:", "openai:")) for c in self.brain.calls))
+        review = [t for t in done["tasks"] if t["type"] == "review"][0]
+        self.assertEqual(review["channel"], "page")
+        self.assertEqual(review["status"], "à envoyer")
+        self.assertEqual(done["status"], "en attente d'envoi manuel")
+        prep = self.milo.prepare_task(project["id"], review["id"])
+        self.assertEqual(prep["page_url"], "https://claude.ai/new")
+        self.assertIn("application de suivi", prep["prompt"])
+        self.milo.mark_task_sent(project["id"], review["id"])
+        task = [t for t in self.milo.get(project["id"])["tasks"] if t["id"] == review["id"]][0]
+        self.assertEqual(task["manual_status"], "envoyée, en attente du résultat")
+        fetch = self.milo.prepare_task(project["id"], review["id"], fetch=True)
+        self.assertIn("ne lit pas votre compte", fetch["message"])
+        out = self.milo.submit_task_result(
+            project["id"], review["id"],
+            "Revue de Claude : tout est cohérent, voici la version finale vérifiée et complète.")
+        self.assertEqual(out["status"], "terminé")
+        task = [t for t in out["tasks"] if t["id"] == review["id"]][0]
+        self.assertEqual(task["manual_status"], "résultat reçu")
+        self.assertEqual(task["cost_usd"], 0.0)
+        self.assertEqual(out["final"]["status"], "assemblé")
+        detail = self.milo.project_detail(project["id"])
+        self.assertTrue(detail["html_previews"][0]["final"])
+
+    def test_result_file_import(self):
+        project = self.milo.create("Crée une application de suivi")
+        review = [t for t in project["tasks"] if t["type"] == "review"][0]
+        self.milo.set_task_channel(project["id"], review["id"], "page", "anthropic")
+        self.milo.run(project["id"])
+        data = base64.b64encode("Résultat importé depuis un fichier, complet et vérifié.".encode()).decode()
+        out = self.milo.submit_task_result(project["id"], review["id"], "",
+                                           "revue.txt", f"data:text/plain;base64,{data}")
+        self.assertEqual(out["status"], "terminé")
+        ws = self.milo.dir / project["id"]
+        self.assertTrue((ws / "imports" / "revue.txt").is_file())
+
+    def test_import_pasted_claude_artefact(self):
+        html = ("<!DOCTYPE html><html><head><title>Compteur</title></head><body>"
+                "<h1>Compteur</h1><!-- TODO: ajouter le bouton reset -->"
+                "<script>let n=0;</script></body></html>")
+        project = self.milo.import_project(title="Mon compteur Claude", content=html)
+        self.assertEqual(project["source"], "import")
+        self.assertIn("fichier", project["import_summary"])
+        self.assertTrue(any("TODO" in t for t in project["import_todos"]))
+        self.assertTrue(project["tasks"])  # prochaines tâches proposées
+        self.assertTrue(all("État du projet importé" in t["brief"] for t in project["tasks"]))
+        ws = self.milo.dir / project["id"]
+        self.assertTrue((ws / "import" / "artefact-claude.html").is_file())
+        self.assertTrue((ws / "ETAT-DU-PROJET.md").is_file())
+        detail = self.milo.project_detail(project["id"])
+        self.assertTrue(detail["html_previews"][0]["final"])  # état de départ à droite
+        self.assertIn("Compteur", detail["html_previews"][0]["content"])
+
+    def test_import_zip_and_github_validation(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("mon-projet/index.html", "<!DOCTYPE html><html><body><h1>Jeu</h1></body></html>")
+            z.writestr("mon-projet/app.js", "// TODO: finir le niveau 2\nconsole.log('jeu');")
+            z.writestr("../evil.txt", "ne doit pas sortir")
+            z.writestr("mon-projet/node_modules/x.js", "ignore")
+        data = base64.b64encode(buf.getvalue()).decode()
+        project = self.milo.import_project(title="Jeu commencé", filename="jeu.zip",
+                                           data_url=f"data:application/zip;base64,{data}")
+        self.assertTrue(any(f.endswith("index.html") for f in project["imported_files"]))
+        self.assertTrue(any(f.endswith("app.js") for f in project["imported_files"]))
+        # Le chemin piégé ../evil.txt est neutralisé dans le dossier d'import,
+        # jamais écrit hors du projet ; node_modules est ignoré.
+        self.assertFalse(any(".." in f or "node_modules" in f for f in project["imported_files"]))
+        ws = self.milo.dir / project["id"]
+        self.assertFalse((ws.parent / "evil.txt").exists())
+        self.assertIn("ZIP", project["import_source"])
+        with self.assertRaises(ValueError):
+            self.milo.import_project(github_url="https://example.com/compte/depot")
+        with self.assertRaises(ValueError):
+            self.milo.import_project()  # rien apporté
+
+    def test_import_github_repo_mocked(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("depot-main/README.md", "# Mon projet\nTODO: terminer l'écran d'accueil, en détail.")
+            z.writestr("depot-main/index.html", "<!DOCTYPE html><html><body>Accueil</body></html>")
+        payload = buf.getvalue()
+
+        class FakeResp:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self, n=-1): return payload
+        import jarvis_core.milo as milo_mod
+        original = milo_mod.urllib.request.urlopen
+        milo_mod.urllib.request.urlopen = lambda req, timeout=30: FakeResp()
+        try:
+            project = self.milo.import_project(github_url="https://github.com/maxence/mon-projet")
+        finally:
+            milo_mod.urllib.request.urlopen = original
+        self.assertEqual(project["import_source"], "GitHub maxence/mon-projet")
+        self.assertIn("README.md", project["imported_files"])
+
+    def test_ai_pages_and_import_api_routes(self):
+        class App:
+            settings = self.settings
+            milo = self.milo
+            remote_httpd = None
+            ws = None
+        view = milo_api.handle(App(), "GET", "/api/milo/ai-pages", {}, lambda: {})
+        self.assertGreaterEqual(len(view["pages"]), 4)
+        detail = milo_api.handle(App(), "POST", "/api/milo/import", {},
+                                 lambda: {"title": "Guide", "content": "# Guide commencé\nTODO: finir le chapitre 2, en détail."})
+        self.assertIn("import_summary", detail)
+        self.assertTrue(detail["tasks"])
+        ui = (Path(__file__).resolve().parent.parent / "ui/milo.tsx").read_text(encoding="utf-8")
+        for label in ("Préparer l'envoi", "Copier le prompt", "Va chercher le résultat",
+                      "Coller le résultat", "Importer un projet commencé"):
+            self.assertIn(label, ui)
+
+
+class MiloAgentsTest(unittest.TestCase):
+    """Agents planifiés : création, horaire, pause, journal, confirmation packs."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name)
+        self.settings = Settings(home / "settings.json")
+        self.keys = SecretStore(home / "keys.json")
+        self.brain = FakeBrain(FREE_MODELS)
+        self.milo = Milo(self.settings, self.keys, self.brain, home)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_create_schedule_pause_delete(self):
+        agent = self.milo.create_agent(
+            "Ouvrir mes packs du soir", {"kind": "daily", "time": "18:30"},
+            {"type": "game_packs", "url": "https://jeu.example/packs"})
+        self.assertTrue(agent["enabled"])
+        self.assertTrue(agent["next_run"] > agent["created"])
+        self.assertTrue(agent["action"]["irreversible"])
+        paused = self.milo.set_agent_enabled(agent["id"], False)
+        self.assertFalse(paused["enabled"])
+        self.assertIsNone(paused["next_run"])
+        resumed = self.milo.set_agent_enabled(agent["id"], True)
+        self.assertTrue(resumed["next_run"])
+        self.milo.delete_agent(agent["id"])
+        self.assertEqual(self.milo.agents_view()["agents"], [])
+        with self.assertRaises(ValueError):
+            self.milo.create_agent("Faux", {"kind": "daily", "time": "25:99"}, {"type": "remind"})
+        with self.assertRaises(ValueError):
+            self.milo.create_agent("Faux", {"kind": "manual"},
+                                   {"type": "open_page", "url": "http://example.com/"})
+
+    def test_game_packs_requires_confirmation(self):
+        agent = self.milo.create_agent(
+            "Packs", {"kind": "manual"},
+            {"type": "game_packs", "url": "https://jeu.example/packs"})
+        out = self.milo.run_agent(agent["id"])  # sans confirmation : rien ne se passe
+        self.assertTrue(out["awaiting_confirmation"])
+        self.assertEqual(out["open_url"], "")
+        self.assertIn("ne la fait pas tout seul", out["message"])
+        self.assertIn("interdit l'automatisation", out["message"])
+        out = self.milo.run_agent(agent["id"], confirm=True)
+        self.assertEqual(out["open_url"], "https://jeu.example/packs")
+        self.assertIn("à vous de cliquer", out["message"])
+        self.assertIn("rien dépensé", out["message"])
+        saved = self.milo.agents_view()["agents"][0]
+        self.assertEqual(len(saved["log"]), 2)  # journal des exécutions
+        self.assertFalse(saved["awaiting_confirmation"])
+
+    def test_due_agent_runs_and_journals(self):
+        agent = self.milo.create_agent(
+            "Rappel packs", {"kind": "interval", "interval_minutes": 30},
+            {"type": "remind", "message": "Pense à tes packs !"})
+        agents = self.milo._agents()
+        agents[0]["next_run"] = 1  # échéance passée, exécution simulée
+        self.milo._save_agents(agents)
+        out = self.milo.run_due_agents(now=2000000000)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["message"], "Pense à tes packs !")
+        saved = self.milo.agents_view()["agents"][0]
+        self.assertTrue(saved["last_run"])
+        self.assertTrue(saved["next_run"] > 2000000000)
+        self.assertEqual(saved["log"][-1]["status"], "rappel")
+        # En pause : plus d'exécution automatique.
+        self.milo.set_agent_enabled(agent["id"], False)
+        agents = self.milo._agents(); agents[0]["next_run"] = 1
+        self.milo._save_agents(agents)
+        self.assertEqual(self.milo.run_due_agents(now=2000000000), [])
+
+    def test_agent_launch_project_and_api_routes(self):
+        agent = self.milo.create_agent(
+            "Projet du matin", {"kind": "manual"},
+            {"type": "launch_project", "project_idea": "Crée une application de suivi"})
+        out = self.milo.run_agent(agent["id"], launch=False)
+        self.assertTrue(out["project_id"])
+        self.assertIsNotNone(self.milo.get(out["project_id"]))
+
+        class App:
+            settings = self.settings
+            milo = self.milo
+            remote_httpd = None
+            ws = None
+        view = milo_api.handle(App(), "GET", "/api/milo/agents", {}, lambda: {})
+        self.assertTrue(view["agents"])
+        self.assertIn("confirmer", view["note"])
+        ui = (Path(__file__).resolve().parent.parent / "ui/milo.tsx").read_text(encoding="utf-8")
+        self.assertIn("Agents planifiés", ui)
+        self.assertIn("Confirmer et ouvrir la page", ui)

@@ -744,3 +744,6 @@ button.bitem:hover { background: rgba(46, 139, 255, .1); }
   .milo-side { position: fixed; inset: 0; width: auto !important; max-width: none; height: auto; z-index: 60; border-radius: 0; }
   .milo-side-grip { display: none; }
 }
+
+.milo-manual { display: grid; gap: 8px; margin-top: 8px; padding: 10px; border: 1px dashed var(--line2); border-radius: 10px; }
+.milo-manual textarea { width: 100%; box-sizing: border-box; }
