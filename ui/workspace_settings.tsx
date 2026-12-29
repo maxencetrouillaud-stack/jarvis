@@ -37,6 +37,13 @@ export function WorkspaceSettings({ state, patch, toast, active }: { state: AppS
     }
     catch (e: any) { toast(e.message, "error"); }
   };
+  const [testing, setTesting] = useState(false);
+  const testBrowser = async () => {
+    setTesting(true);
+    try { const r = await api<any>("POST", "/api/browser/test", {}); toast(r.message, r.ok ? undefined : "error"); }
+    catch (e: any) { toast(e.message, "error"); }
+    setTesting(false); load();
+  };
   const ch = browser?.engines?.chromium;
   const ins = browser?.install;
   const img = studio?.images;
@@ -83,10 +90,14 @@ export function WorkspaceSettings({ state, patch, toast, active }: { state: AppS
           <select className="select" value={s.browser_search_engine} onChange={(e) => patch({ browser_search_engine: e.target.value })}>
             {Object.entries(studio?.search_pages || { duckduckgo: "DuckDuckGo" }).map(([k, l]: any) => <option key={k} value={k}>{l}</option>)}</select></label>
       </div>
-      <div className={`notice ${ch?.available ? "info" : "warn"} slim`}><Icon name="globe" size={15} />
-        <span>{ch?.available ? `Moteur Chromium prêt${ch.channel ? ` (${ch.channel})` : ""}.` : `Moteur Chromium indisponible : ${ch?.reason || "…"}`}
+      <div className={`notice ${ch?.state === "pret" ? "info" : "warn"} slim`}><Icon name="globe" size={15} />
+        <span>{ch?.state === "pret" ? `Navigateur internet prêt et vérifié${ch.channel_label ? ` (${ch.channel_label})` : ""} : il ouvre de vraies pages dans l'onglet Navigateur.`
+          : ch?.state === "a_verifier" ? "Playwright est installé, mais le navigateur n'a pas encore été lancé sur ce PC : cliquez « Tester » pour vérifier qu'il ouvre une vraie page."
+          : ch?.state === "erreur" ? `Le navigateur Chromium n'a pas démarré : ${ch.reason} Vous pouvez réessayer avec « Tester ».`
+          : `Moteur Chromium indisponible : ${ch?.reason || "…"}`}
           {" "}Le mode lecture fonctionne toujours, sans installation.</span>
         {!ch?.installed && <button className="btn" onClick={install} disabled={ins?.state === "en cours"}><Icon name="download" size={14} /> Installer le moteur Chromium</button>}
+        {ch?.installed && <button className="btn" onClick={testBrowser} disabled={testing}>{testing ? "Test en cours…" : "Tester le navigateur"}</button>}
       </div>
       {ins && ins.state !== "idle" && <pre className="install-log">{`Installation : ${ins.state}\n` + ins.log.join("\n")}</pre>}
       <p className="muted small">L'agent web respecte robots.txt, ne se connecte à aucun compte, ne remplit aucun formulaire et ne télécharge rien sans votre accord. Les fichiers exécutables (.exe, .msi, .bat, .ps1…) ne sont jamais téléchargés.</p>

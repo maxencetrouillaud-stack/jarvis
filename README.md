@@ -205,8 +205,11 @@ plein écran, « Demander à Jarvis » sur la page ouverte.
   s'exécute) ; les images passent par un relais signé. Ne convient pas aux sites entièrement construits en JavaScript ni aux pages
   qui demandent une connexion.
 - **Mode Chromium** (Paramètres › Installer le moteur Chromium : `pip install playwright`, puis Microsoft Edge du PC est piloté ;
-  sinon Chromium est téléchargé) : vrai navigateur sans fenêtre, affiché en direct dans Jarvis, vos clics, défilements et frappes
-  lui sont transmis. Vous pouvez vous connecter vous-même à un site ; Jarvis ne saisit jamais de mot de passe.
+  sinon Chromium est téléchargé) : vrai navigateur sans fenêtre, affiché en direct dans Milo, vos clics, défilements et frappes
+  lui sont transmis. Vous pouvez vous connecter vous-même à un site ; Milo ne saisit jamais de mot de passe. L'état affiché est
+  honnête : « prêt et vérifié » seulement après un lancement réel réussi ; sinon « installé mais pas encore vérifié » ou l'erreur
+  exacte, avec un bouton **Tester le navigateur** (Réglages › Navigateur) qui ouvre une vraie page pour le prouver. Si Chromium ne
+  démarre pas, l'onglet bascule en mode lecture en le disant, jamais en silence.
 - **Agent web** : recherche, ouverture des pages dans des onglets « IA » visibles en temps réel, **citations vérifiées mot pour
   mot dans les pages**, comparaison (« confirmée » exige deux sources différentes, contradictions signalées), réponse avec les
   sources [W1]… Il respecte robots.txt, ne remplit aucun formulaire, ne se connecte nulle part, et ne télécharge rien sans votre

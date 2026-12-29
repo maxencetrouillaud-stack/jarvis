@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fakes import Fake, FakeCloudflare, FakeComfy, FakeImages, FakeScience, FakeWeb, png  # noqa: E402
 from test_core import Base, blob, text_of  # noqa: E402
 from jarvis_core import artifacts as art  # noqa: E402
-from jarvis_core.browser import Browser, Reader, classify_input, read_html  # noqa: E402
+from jarvis_core.browser import Browser, BrowserError, Chromium, Reader, classify_input, read_html  # noqa: E402
 from jarvis_core.collect import Wikipedia  # noqa: E402
 from jarvis_core.missions import detect  # noqa: E402
 from jarvis_core.providers import REGISTRY  # noqa: E402
@@ -346,6 +346,51 @@ class BrowserTests(Base):
         self.assertEqual(res[0]["provider"], "Brave Search")
         self.assertEqual(notes, [])
         sci.stop()
+        app.close()
+
+    def test_chromium_status_is_honest(self):
+        # Playwright importable ne suffit pas à dire « prêt » : il faut un lancement réel réussi.
+        ch = Chromium(Path(self.tmp), {})
+        ch.installed = lambda: True
+        self.assertEqual(ch.status()["state"], "a_verifier")
+        self.assertFalse(ch.status()["verified"])
+        ch.error = "Chromium indisponible : Edge introuvable"
+        self.assertEqual(ch.status()["state"], "erreur")
+        self.assertTrue(ch.available()[0])          # une erreur passée n'interdit pas de réessayer
+        ch.error, ch.channel, ch._ctx = "", "msedge", object()
+        ch.thread = threading.current_thread()
+        st = ch.status()
+        self.assertEqual((st["state"], st["verified"], st["channel_label"]), ("pret", True, "Microsoft Edge"))
+        ch.installed = lambda: False
+        self.assertEqual(ch.status()["state"], "absent")
+        self.assertFalse(ch.available()[0])
+
+    def test_chromium_fallback_is_visible_and_test_opens_real_page(self):
+        app = self.app()
+        b = app.browser
+        b.chromium.installed = lambda: True
+        def boom(tab_id, url=None):
+            raise BrowserError("Edge ne démarre pas")
+        b.chromium.new_page = boom
+        t = b.open("", "chromium")                  # repli lecture, mais dit clairement (pas effacé par l'accueil)
+        self.assertEqual(t["engine"], "lecture")
+        self.assertIn("n'a pas démarré", t["error"])
+        r = b.test_chromium(self.web.url + "/autre")
+        self.assertFalse(r["ok"])
+        # navigateur qui démarre : le test ouvre une vraie page et le dit
+        b.chromium.new_page = lambda tab_id, url=None: {"url": "about:blank", "title": ""}
+        b.chromium.goto = lambda tab_id, url: {"url": url, "title": "Autre"}
+        b.chromium.channel = "msedge"
+        r = b.test_chromium(self.web.url + "/autre")
+        self.assertTrue(r["ok"], r)
+        self.assertEqual((r["tab"]["engine"], r["tab"]["kind"], r["tab"]["title"]), ("chromium", "page", "Autre"))
+        self.assertIn("vérifié", r["message"])
+        # précédent/suivant : la position dans l'historique suit le pas Chromium
+        tab = b.get(r["tab"]["id"])
+        tab.history, tab.pos = [self.web.url + "/treuil", self.web.url + "/autre"], 1
+        b.chromium.history_step = lambda tab_id, step: {"url": self.web.url + "/treuil", "title": "Treuils électriques"}
+        back = b.step(tab.id, -1)
+        self.assertEqual((back["can_back"], back["can_forward"], back["title"]), (False, True, "Treuils électriques"))
         app.close()
 
     @unittest.skipUnless(HAS_PW, "Playwright absent")
