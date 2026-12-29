@@ -1,7 +1,7 @@
 {
  "app": "jarvis",
  "version": "0.8.6",
- "notes": "Milo 0.8.6 : site à droite comme un artefact Claude, bouton +1 réparé, navigateur internet vérifié pour de vrai (état honnête, bouton Tester)",
+ "notes": "Milo 0.8.6 : site à droite comme un artefact Claude, bouton +1 réparé, navigateur internet vérifié pour de vrai, assemblage final (Milo récupère les morceaux des IA et fabrique le résultat unique montré à droite)",
  "published": "2026-12-29",
  "files": {
   "Installer Jarvis.bat": {
@@ -13,8 +13,8 @@
    "size": 426
   },
   "README.md": {
-   "sha256": "e3d274cd78da63f34be49e81fe1f491c861736b14da0c96d7f54573cd8a0dfe1",
-   "size": 45845
+   "sha256": "77c64a580077cd95b6c896ce6b3d3df0d4a1cf4c6fd831bab7ead40ab2e8f100",
+   "size": 47074
   },
   "install.ps1": {
    "sha256": "0b6372d629e8c0604269d3b0a7d7fd02fc5d3aef45e1660dfda4ba82ed5a29cc",
@@ -97,8 +97,8 @@
    "size": 36328
   },
   "jarvis_core/milo.py": {
-   "sha256": "b7f94d0a3de5c6b6c88faadc980e5835ca1b32fec595d7a04c6e91f149c102a7",
-   "size": 52468
+   "sha256": "730b92150348ee3553c465715c52f166886444478fff36ec55cbd61724486e19",
+   "size": 68686
   },
   "jarvis_core/milo_api.py": {
    "sha256": "af33e8d167c3582ef973f10799e994a188c5300338afa82ee89fc148364d40e4",
@@ -181,8 +181,8 @@
    "size": 25391
   },
   "tests/test_milo.py": {
-   "sha256": "4b16a913aee05124169209bb3ed177ba7b14a534f233e553fc3fcefa1b7b89b8",
-   "size": 26716
+   "sha256": "a900c9d30535a0d6fcd0fb209edfe2ba6a112e6bfd755003267bedba4ca03db8",
+   "size": 32875
   },
   "tests/test_modules.py": {
    "sha256": "d2b54d372e49efd666ab6d672971b77e248e918b21dd67fb3c48c05d999945ed",
@@ -245,8 +245,8 @@
    "size": 10248
   },
   "ui/milo.tsx": {
-   "sha256": "977cc6457f36aadb729748b32ca7602300deab66537c08b2c1c0cb24b7d6579f",
-   "size": 15180
+   "sha256": "da46430ab022cf21647e581d2f06bb253519f26c1df199701efe8b5e6fb8b4d1",
+   "size": 15708
   },
   "ui/panels.tsx": {
    "sha256": "05bb01778cab79b84637f6b7f608db4e1c6457390e953573e488dfa97dcefa55",
@@ -289,8 +289,8 @@
    "size": 63906
   },
   "web/app.js": {
-   "sha256": "347c129cab323ebb5adff978b373b3f57e03bd41df7af693a842432009d962ec",
-   "size": 607180
+   "sha256": "819b15f433cc8e53eb897d25cd13bbcd5aa95d5cbfdc2944351b9679bcb980de",
+   "size": 607728
   },
   "web/icon.svg": {
    "sha256": "565f170402e6bd608cfa9fb9712e7df88d8cb2163ede94e957d25a5c176e0c7d",
@@ -301,5 +301,5 @@
    "size": 387
   }
  },
- "ref": "7c8e48887bf195f9e7d67554e9f4e77df4883923"
+ "ref": "b31e3122159207a46c52c85315f9e5ff85498de7"
 }
