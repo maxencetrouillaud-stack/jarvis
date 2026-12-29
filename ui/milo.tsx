@@ -254,6 +254,7 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
       <b>{t.title}</b>
       <i>{TYPE_LABELS[t.type] || t.type} · {t.difficulty} · niveau {t.tier} ·{" "}
         {t.provider ? `${PROVIDER_LABELS[t.provider] || t.provider} (${t.model})` : "aucune IA disponible"} ·{" "}
+        canal {t.channel_label || (t.channel === "page" ? "Page Edge" : "API")} ·{" "}
         estimé {money(t.estimate_usd)}{inProject && t.cost_usd ? ` · coût ${money(t.cost_usd)}` : ""}</i>
       {t.why && <small className="muted">{t.why}</small>}
       {inProject && cur && !String(t.status || "").startsWith("terminée") &&
@@ -263,17 +264,22 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
           <select className="select" value={t.channel || "api"} aria-label="Canal de la tâche : API ou page IA"
             onChange={(e) => taskAction(t, "channel", { channel: e.target.value })}>
             <option value="api">API (automatique)</option>
-            <option value="page">Page IA (envoi manuel, coût API 0)</option>
+            <option value="page">Page Edge (ton clic Envoyer, coût API 0)</option>
           </select></span>)}
       {inProject && cur && t.channel === "page" && !String(t.status || "").startsWith("terminée") && (
         <div className="milo-manual">
-          <small className="muted">Page IA {PROVIDER_LABELS[t.provider] || t.provider} · état : {t.manual_status || t.status}.
-            Milo prépare le prompt, vous décidez d'envoyer : aucun envoi automatique, aucune lecture de votre compte.</small>
+          <small className="muted">Page Edge {PROVIDER_LABELS[t.provider] || t.provider} · état : {t.manual_status || t.status}.
+            {t.manual_status === "en attente de ton clic Envoyer dans Edge"
+              ? " Le prompt est rempli dans Edge : clique Envoyer dans la page de l'IA, attends la réponse, puis clique « Récupérer le résultat » ici."
+              : t.manual_status === "clique Récupérer le résultat"
+              ? " Quand la réponse est affichée dans Edge, clique « Récupérer le résultat » ici."
+              : " Clique « Envoyer dans Edge » : Milo remplit le prompt, tu cliques Envoyer dans la page de l'IA."}
+            {" "}Aucun envoi automatique, aucun mot de passe ni cookie pris.</small>
           <span className="row small">
             <button className="btn primary" onClick={() => taskAction(t, "edge-send")}>Envoyer dans Edge</button>
             <button className="btn" onClick={() => taskAction(t, "edge-fetch")}>Récupérer le résultat</button>
           </span>
-          <small className="muted">Connecteur Edge : « Envoyer dans Edge » remplit le prompt dans votre Edge déjà connecté (vous cliquez vous-même Envoyer dans la page de l'IA) ; « Récupérer le résultat » lit la dernière réponse visible. Sans l'extension, le copier/coller ci-dessous reste disponible.</small>
+          <small className="muted">Connecteur Edge : « Envoyer dans Edge » remplit le prompt dans votre Edge déjà connecté (vous cliquez vous-même Envoyer dans la page de l'IA) ; « Récupérer le résultat » relit le même onglet. Sans l'extension, le copier/coller ci-dessous reste disponible, et Milo peut aussi basculer la tâche en API gratuite.</small>
           <span className="row small">
             <button className="btn" onClick={() => taskAction(t, "prepare")}>Préparer l'envoi</button>
             <button className="btn" onClick={() => copyPrompt(t)}>Copier le prompt</button>
@@ -339,7 +345,7 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
         </div>
         {plan && <>
           <p className="muted small">Plan calculé par : {plan.planner}. Estimation totale :{" "}
-            <b>{money(plan.estimate_usd)}</b>{plan.free_mode ? " (mode gratuit : local + paliers gratuits ; Claude et ChatGPT seulement via leur page IA, en envoi manuel, coût API 0)" : ` (plafond projet : ${plan.budget_usd} $)`}.</p>
+            <b>{money(plan.estimate_usd)}</b>{plan.free_mode ? (plan.edge_pages_active ? " (mode gratuit + pages Edge connectées : Claude, ChatGPT, Gemini et Qwen via Edge selon leurs points forts, coût API 0)" : " (mode gratuit : local + paliers gratuits ; connecte le connecteur Edge pour utiliser aussi Claude et ChatGPT via leurs pages, coût API 0)") : ` (plafond projet : ${plan.budget_usd} $)`}.</p>
           {plan.learning_notes?.length > 0 && <p className="muted small">Appris de l'historique : {plan.learning_notes.join(" ")}</p>}
           <div className="plist">{plan.tasks.map((t: any) => taskRow(t, false))}</div>
         </>}

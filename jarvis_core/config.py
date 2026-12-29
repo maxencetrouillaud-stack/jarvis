@@ -76,6 +76,7 @@ DEFAULTS = {
     "images_keep_days": 7,         # images générées non enregistrées : effacées après ce délai
     # --- Milo, mode chef de projet local (sans token pour Milo lui-même)
     "milo_free_mode": True,       # mode gratuit : local + paliers gratuits seulement (Claude/GPT en pause, budget 0)
+    "milo_edge_pages_free": True,  # pages Edge déjà connectées utilisables en mode gratuit (abonnements, coût API 0) quand le connecteur Edge est appairé
     "milo_routing": {},            # répartition manuelle par type de tâche (optionnel), ex. {"code": ["qwen", "anthropic"]}
     "milo_strengths": {},          # fiches points forts/faiblesses modifiées par l'utilisateur (notes 0-10 par type de tâche, voir milo.py)
     "milo_ai_pages": [],           # pages IA ajoutées par l'utilisateur (nom + adresse https ; aucun mot de passe, jamais)

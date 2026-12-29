@@ -1194,9 +1194,9 @@ class MiloEdgeConnectorTest(unittest.TestCase):
         ext = self._fake_extension([fill_reply, fetch_reply])
         out = self.milo.edge_send_task(self.pid, self.tid)
         self.assertIn("cliquez vous-même Envoyer", out["message"])
-        # Rempli mais pas envoyé : la tâche attend toujours Maxence.
+        # Rempli mais pas envoyé : la tâche attend le clic Envoyer de Maxence.
         task = [t for t in self.milo.get(self.pid)["tasks"] if t["id"] == self.tid][0]
-        self.assertEqual(task["status"], "à envoyer")
+        self.assertEqual(task["status"], "en attente de ton clic Envoyer dans Edge")
         self.assertFalse(any(c.startswith(("anthropic:", "openai:")) for c in self.brain.calls))
         out = self.milo.edge_fetch_task(self.pid, self.tid)
         ext.join(5)
@@ -1258,7 +1258,7 @@ class MiloEdgeConnectorTest(unittest.TestCase):
         self.assertIn("X-Milo-Edge-Token", background)
         # Livrée par la mise à jour depuis 1.9.3 (web/ est déjà autorisé).
         from jarvis_core.updater import build_manifest, safe_path
-        m = build_manifest(root, "1.9.4")
+        m = build_manifest(root, "1.9.5")
         self.assertIn("web/extension/manifest.json", m["files"])
         self.assertEqual(safe_path("web/extension/background.js"), "web/extension/background.js")
         # UI : état, notice d'installation, boutons par tâche.
@@ -1270,3 +1270,153 @@ class MiloEdgeConnectorTest(unittest.TestCase):
         self.assertIn("Envoyer dans Edge", milo_ui)
         self.assertIn("Récupérer le résultat", milo_ui)
         self.assertIn("Copier le prompt", milo_ui)  # repli manuel toujours là
+
+
+class MiloEdgeRouting195Test(unittest.TestCase):
+    """1.9.5 : pages Edge connectées = vrais agents en mode gratuit."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name)
+        self.settings = Settings(home / "settings.json")  # mode gratuit par défaut
+        self.keys = SecretStore(home / "keys.json")
+        self.brain = FakeBrain(FREE_MODELS)
+        self.milo = Milo(self.settings, self.keys, self.brain, home)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _connect_edge(self):
+        self.milo.edge_token(create=True)
+        self.milo.edge_poll(0)  # l'extension vient de se signaler
+        self.assertTrue(self.milo.edge_status()["connected"])
+
+    def test_edge_connected_routes_by_strengths_free(self):
+        self._connect_edge()
+        plan = self.milo.plan(
+            "Crée une application complète avec interface design, image de logo, "
+            "rédige la documentation et le code, architecture complexe et revue critique")
+        self.assertTrue(plan["edge_pages_active"])
+        self.assertEqual(plan["estimate_usd"], 0.0)
+        by_type = {t["type"]: t for t in plan["tasks"]}
+        # Chaque IA fait son point fort, jamais la même tâche à toutes.
+        self.assertEqual((by_type["architecture"]["provider"], by_type["architecture"]["channel"]),
+                         ("anthropic", "page"))
+        self.assertEqual((by_type["review"]["provider"], by_type["review"]["channel"]),
+                         ("anthropic", "page"))
+        self.assertEqual((by_type["design"]["provider"], by_type["design"]["channel"]),
+                         ("openai", "page"))
+        self.assertEqual((by_type["writing"]["provider"], by_type["writing"]["channel"]),
+                         ("openai", "page"))
+        self.assertEqual((by_type["image"]["provider"], by_type["image"]["channel"]),
+                         ("gemini", "page"))
+        self.assertEqual((by_type["code"]["provider"], by_type["code"]["channel"]),
+                         ("qwen", "page"))
+        for t in plan["tasks"]:
+            self.assertEqual(t["channel_label"], "Page Edge")
+            self.assertIn("page Edge déjà connectée", t["why"])
+            self.assertEqual(t["estimate_usd"], 0.0)
+            # Le repli API gratuite/local reste proposé dans les candidats.
+            self.assertTrue(any((c.get("channel") or "api") == "api" for c in t["candidates"]))
+
+    def test_without_edge_fallback_free_api(self):
+        plan = self.milo.plan("Crée une application de suivi avec design et documentation")
+        self.assertFalse(plan["edge_pages_active"])
+        for t in plan["tasks"]:
+            self.assertEqual(t["channel"], "api")
+            self.assertIn(t["provider"], ("ollama", "gemini", "qwen"))
+        self.assertEqual(plan["estimate_usd"], 0.0)
+
+    def test_explicit_edge_request_and_setting_off(self):
+        plan = self.milo.plan("Demande à Gemini, ChatGPT et Claude via leurs pages dans Edge "
+                              "de faire une application avec design et documentation")
+        self.assertTrue(plan["edge_pages_active"])
+        self.assertTrue(any(t["channel"] == "page" for t in plan["tasks"]))
+        self.settings.update({"milo_edge_pages_free": False})
+        self._connect_edge()
+        plan = self.milo.plan("Crée une application de suivi avec design et documentation")
+        self.assertFalse(plan["edge_pages_active"])
+        self.assertTrue(all(t["channel"] == "api" for t in plan["tasks"]))
+
+    def test_easy_framing_stays_local(self):
+        self._connect_edge()
+        learned = self.milo.learning()
+        pages = self.milo._page_candidates("architecture", learned, "facile", True)
+        ranked = self.milo._rank_providers(
+            "architecture", "facile",
+            {"ollama": ["qwen3.5:4b"], "gemini": ["gemini-helium"]},
+            self.milo._prices(), learned)
+        self.assertGreater(ranked[0]["score"], pages[0]["score"])
+        self.assertEqual(ranked[0]["provider"], "ollama")
+
+    def test_fill_state_tab_remembered_fetch_assembles_and_relaunches(self):
+        self._connect_edge()
+        project = self.milo.create("Crée une application de suivi")
+        review = [t for t in project["tasks"] if t["type"] == "review"][0]
+        self.assertEqual((review["provider"], review["channel"]), ("anthropic", "page"))
+        seen = []
+
+        def fake_ext(replies):
+            def run():
+                for reply in replies:
+                    command = self.milo.edge_poll(5)
+                    assert command
+                    seen.append(command)
+                    self.milo.edge_result(command["id"], reply(command))
+            t = threading.Thread(target=run, daemon=True)
+            t.start()
+            return t
+
+        ext = fake_ext([
+            lambda c: {"ok": True, "tab_url": "https://claude.ai/chat/abc", "tab_id": 42,
+                       "message": "rempli"},
+            lambda c: {"ok": True, "tab_url": "https://claude.ai/chat/abc", "tab_id": 42,
+                       "result": "Revue de Claude via Edge : tout est cohérent, "
+                                 "voici la version finale vérifiée et complète."},
+        ])
+        out = self.milo.edge_send_task(project["id"], review["id"])
+        self.assertIn("en attente de ton clic Envoyer dans Edge", out["message"])
+        task = [t for t in self.milo.get(project["id"])["tasks"] if t["id"] == review["id"]][0]
+        self.assertEqual(task["manual_status"], "en attente de ton clic Envoyer dans Edge")
+        self.assertEqual(task["edge_tab_url"], "https://claude.ai/chat/abc")
+        # Aucun envoi automatique, aucune API Claude/ChatGPT appelée.
+        self.assertFalse(any(c.startswith(("anthropic:", "openai:")) for c in self.brain.calls))
+        out = self.milo.edge_fetch_task(project["id"], review["id"])
+        ext.join(5)
+        # La récupération vise l'onglet mémorisé, pas le premier onglet venu.
+        self.assertEqual(seen[1]["tab_id"], 42)
+        self.assertEqual(seen[1]["tab_url"], "https://claude.ai/chat/abc")
+        task = [t for t in self.milo.get(project["id"])["tasks"] if t["id"] == review["id"]][0]
+        self.assertEqual(task["status"], "terminée")
+        self.assertEqual(task["cost_usd"], 0.0)
+
+    def test_fetch_not_ready_state(self):
+        self._connect_edge()
+        project = self.milo.create("Crée une application de suivi")
+        review = [t for t in project["tasks"] if t["type"] == "review"][0]
+
+        def run():
+            command = self.milo.edge_poll(5)
+            self.milo.edge_result(command["id"],
+                                  {"ok": False, "message": "Réponse pas encore prête."})
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        with self.assertRaisesRegex(ValueError, "pas encore prête"):
+            self.milo.edge_fetch_task(project["id"], review["id"])
+        t.join(5)
+        task = [x for x in self.milo.get(project["id"])["tasks"] if x["id"] == review["id"]][0]
+        self.assertEqual(task["manual_status"], "clique Récupérer le résultat")
+
+    def test_ui_and_extension_195(self):
+        root = Path(__file__).resolve().parent.parent
+        milo_ui = (root / "ui/milo.tsx").read_text(encoding="utf-8")
+        self.assertIn("canal {t.channel_label", milo_ui)
+        self.assertIn("en attente de ton clic Envoyer dans Edge", milo_ui)
+        panels = (root / "ui/panels.tsx").read_text(encoding="utf-8")
+        self.assertIn("Utiliser les pages Edge en mode gratuit", panels)
+        self.assertIn("milo_edge_pages_free", panels)
+        background = (root / "web/extension/background.js").read_text(encoding="utf-8")
+        self.assertIn("command.tab_id", background)
+        self.assertIn("a été fermé dans Edge", background)
+        content = (root / "web/extension/content.js").read_text(encoding="utf-8")
+        self.assertNotIn(".click()", content)  # jamais d'envoi automatique

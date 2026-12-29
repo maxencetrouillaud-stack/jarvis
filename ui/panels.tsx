@@ -413,8 +413,11 @@ export function ModelsView({ state, setState, toast }: P) {
           hint="Modèle local Ollama par défaut, Gemini Helium seul en secours si Ollama est indisponible. Masque Claude, GPT, Qwen, etc. dans les listes de choix manuel. Ils restent utilisables par Milo en coulisses (mode Projet) ; décochez pour tout réafficher."
           onChange={(v) => patch({ model_picker_providers: v ? ["ollama", "gemini"] : [] })} />
         <Toggle checked={s.milo_free_mode !== false} label="Mode gratuit : local + paliers gratuits seulement"
-          hint="Activé par défaut : le mode Projet n'utilise que votre modèle Ollama local, Gemini Helium et Qwen gratuit (flash/turbo). Claude et ChatGPT sont en pause, jamais appelés, budget 0. Décochez quand vous aurez des crédits API pour réactiver le routage complet."
+          hint="Activé par défaut : le mode Projet n'utilise que votre modèle Ollama local, Gemini Helium et Qwen gratuit (flash/turbo). Claude et ChatGPT ne sont jamais appelés en API payante ; via leurs pages Edge connectées, ils travaillent pour 0 € d'API. Budget 0. Décochez quand vous aurez des crédits API pour réactiver le routage complet."
           onChange={(v) => patch({ milo_free_mode: v })} />
+        <Toggle checked={s.milo_edge_pages_free !== false} label="Utiliser les pages Edge en mode gratuit"
+          hint="Activé par défaut : quand le connecteur Edge est appairé et connecté, Milo répartit aussi vers Claude, ChatGPT, Gemini et Qwen via leurs pages déjà connectées dans Edge (tes abonnements, coût API 0), selon leurs points forts. Milo remplit le prompt, tu cliques Envoyer. Sans Edge, repli API gratuite et local."
+          onChange={(v) => patch({ milo_edge_pages_free: v })} />
       </div>
 
       <StrengthsCard toast={toast} patch={patch} />

@@ -125,7 +125,18 @@ DEFAULT_AI_PAGES = [
     {"id": "gemini", "provider": "gemini", "label": "Gemini", "url": "https://gemini.google.com/app"},
     {"id": "qwen", "provider": "qwen", "label": "Qwen", "url": "https://chat.qwen.ai/"},
 ]
-MANUAL_STATUSES = ("à envoyer", "envoyée, en attente du résultat", "résultat reçu")
+MANUAL_STATUSES = ("à envoyer", "en attente de ton clic Envoyer dans Edge",
+                   "clique Récupérer le résultat", "envoyée, en attente du résultat",
+                   "résultat reçu")
+# 1.9.5 : quand le connecteur Edge est connecté, les pages IA déjà connectées
+# (abonnements de Maxence, coût API 0) concourent vraiment en mode gratuit,
+# selon les points forts. Préférence par type : le spécialiste de la fiche.
+EDGE_PAGE_PREFERENCE = {
+    "architecture": "anthropic", "review": "anthropic",
+    "design": "openai", "writing": "openai",
+    "image": "gemini", "longdoc": "gemini", "research": "gemini",
+    "code": "qwen",
+}
 DEFAULT_STRENGTHS = {
     "anthropic": {
         "resume": "Le plus réfléchi : architecture, revue et problèmes difficiles. "
@@ -458,6 +469,15 @@ class Milo:
     def free_mode(self):
         return self.settings.get("milo_free_mode", True) is not False
 
+    def edge_pages_setting(self):
+        """Réglage « utiliser les pages Edge en mode gratuit » (défaut : oui)."""
+        return self.settings.get("milo_edge_pages_free", True) is not False
+
+    def edge_pages_active(self):
+        """Pages Edge utilisables pour la répartition : réglage activé ET
+        extension appairée et connectée (vue récemment par le pont local)."""
+        return self.edge_pages_setting() and self.edge_status()["connected"]
+
     def _routing(self):
         if self.free_mode():
             return {k: list(v) for k, v in FREE_ROUTING.items()}
@@ -584,13 +604,16 @@ class Milo:
         self.settings.update({"milo_ai_pages": custom})
         return self.ai_pages()
 
-    def _page_candidates(self, task_type, learned):
-        """Candidats « page IA » : envoi manuel par Maxence, coût API 0.
+    def _page_candidates(self, task_type, learned, difficulty="moyenne", edge_active=False):
+        """Candidats « page IA » : envoi par Maxence, coût API 0.
 
-        Pénalité d'effort : une page ne remplace l'API gratuite/locale que si
-        son point fort est nettement supérieur, ou s'il n'y a aucune API.
-        En mode gratuit, Claude et ChatGPT peuvent ainsi prendre l'architecture
-        et la revue via leur page, sans crédits API, quand Maxence choisit ce canal.
+        Sans Edge : pénalité d'effort, une page ne remplace l'API gratuite
+        que si son point fort est nettement supérieur (choix manuel possible).
+        Avec Edge connecté (1.9.5) : les pages Claude, ChatGPT, Gemini et
+        Qwen déjà connectées dans Edge concourent vraiment selon les fiches
+        points forts, même en mode gratuit (abonnement, coût API 0), avec
+        une préférence pour le spécialiste du type de tâche. Cadrage/revue
+        facile : le local reste devant (illimité, privé).
         """
         fiches = self.strengths()
         out = []
@@ -600,9 +623,20 @@ class Milo:
                 continue
             strength = float(fiches[pid]["scores"].get(task_type, 5))
             adj = float((learned["adjustments"].get(f"{task_type}|{pid}") or {}).get("adjustment", 0))
-            score = strength * 10 + float(fiches[pid].get("vitesse_score", 3)) * 0.5 + adj - 12
-            out.append({"provider": pid, "label": page["label"], "model": "page web (envoi manuel)",
-                        "channel": "page", "page_id": page["id"], "page_url": page["url"],
+            score = strength * 10 + float(fiches[pid].get("vitesse_score", 3)) * 0.5 + adj
+            if edge_active:
+                score -= 2  # petit effort : ton clic Envoyer dans Edge
+                if EDGE_PAGE_PREFERENCE.get(task_type) == pid:
+                    score += 8  # le spécialiste de ce type, via sa page Edge
+                if difficulty == "facile" and task_type in ("architecture", "review", "general"):
+                    score -= 35  # cadrage/revue simple : local d'abord
+            else:
+                score -= 12
+            out.append({"provider": pid, "label": page["label"],
+                        "model": "page Edge (ton clic Envoyer)" if edge_active else "page web (envoi manuel)",
+                        "channel": "page", "channel_label": "Page Edge" if edge_active else "Page IA",
+                        "via_edge": bool(edge_active),
+                        "page_id": page["id"], "page_url": page["url"],
                         "tier": 0, "estimate_usd": 0.0, "strength": strength,
                         "adjustment": adj, "score": round(score, 2)})
         return sorted(out, key=lambda c: -c["score"])
@@ -612,12 +646,17 @@ class Milo:
         task["model"] = cand["model"]
         task["tier"] = cand.get("tier", 0)
         task["channel"] = cand.get("channel", "api")
+        task["channel_label"] = cand.get("channel_label") or (
+            "Page Edge" if task["channel"] == "page" else "API")
+        task["via_edge"] = bool(cand.get("via_edge"))
         task["page_id"] = cand.get("page_id", "")
         task["page_url"] = cand.get("page_url", "")
         task["estimate_usd"] = 0.0 if (self.free_mode() or task["channel"] == "page") else cand["estimate_usd"]
         why = self._why(task["type"], cand)
         if task["channel"] == "page":
-            why += (" Envoi manuel via sa page IA : Milo prépare le prompt, "
+            why += (" Via sa page Edge déjà connectée : Milo remplit le prompt, "
+                    "tu cliques Envoyer, coût API 0." if task.get("via_edge") else
+                    " Envoi manuel via sa page IA : Milo prépare le prompt, "
                     "vous envoyez, coût API 0.")
             task["manual_status"] = "à envoyer"
             if not str(task.get("status", "")).startswith("terminée"):
@@ -676,7 +715,9 @@ class Milo:
         if task.get("channel") != "page":
             raise ValueError("Cette tâche est en canal API : basculez-la en page IA d'abord.")
         task["prompt"] = self._task_prompt(project, task)
-        if not fetch and task.get("manual_status") not in ("envoyée, en attente du résultat", "résultat reçu"):
+        if not fetch and task.get("manual_status") not in (
+                "envoyée, en attente du résultat", "résultat reçu",
+                "en attente de ton clic Envoyer dans Edge", "clique Récupérer le résultat"):
             task["manual_status"] = "à envoyer"
             task["status"] = "à envoyer"
         self._save(project)
@@ -741,6 +782,13 @@ class Milo:
         else:
             project["status"] = "en pause"
         self._save(project)
+        # Tâches dépendantes devenues prêtes : on relance le moteur (les
+        # tâches Page Edge attendront leur clic, les API gratuites partent).
+        done = {t["id"] for t in project["tasks"] if t["status"].startswith("terminée")}
+        if any(t.get("channel") != "page" and t["status"] in ("à faire", "échec")
+               and task_id in t["depends_on"]
+               and all(d in done for d in t["depends_on"]) for t in project["tasks"]):
+            self.run_async(pid)
         return project
 
     # -------------------------------------------------- connecteur Edge (1.9.4)
@@ -784,6 +832,8 @@ class Milo:
                   "non_installe": "Connecteur Edge non installé"}
         return {"state": state, "label": labels[state], "connected": connected,
                 "has_token": has_token, "last_seen": last_seen or None,
+                "use_pages_in_free_mode": self.edge_pages_setting(),
+                "pages_active": self.edge_pages_setting() and connected,
                 "extension_folder": str(Path(__file__).resolve().parent.parent / "web" / "extension"),
                 "note": "L'extension Milo dans votre Microsoft Edge fait le pont avec vos "
                         "IA déjà connectées : Milo remplit le prompt préparé, vous cliquez "
@@ -819,7 +869,8 @@ class Milo:
         result = {"ok": bool(payload.get("ok")),
                   "message": str(payload.get("message") or "")[:500],
                   "result": str(payload.get("result") or "")[:200000],
-                  "tab_url": str(payload.get("tab_url") or "")[:500]}
+                  "tab_url": str(payload.get("tab_url") or "")[:500],
+                  "tab_id": payload.get("tab_id") if isinstance(payload.get("tab_id"), int) else None}
         with self._edge_cond:
             self._edge_last_seen = time.time()
             self._edge_results[str(command_id)] = result
@@ -849,6 +900,7 @@ class Milo:
                    "label": self.EDGE_SITES[provider][1], "host": self.EDGE_SITES[provider][0],
                    "page_url": prep["page_url"], "project_id": pid, "task_id": task_id,
                    "prompt": prep["prompt"] if action == "fill" else prep["prompt"],
+                   "tab_url": task.get("edge_tab_url", ""), "tab_id": task.get("edge_tab_id"),
                    "expires": time.time() + timeout}
         with self._edge_cond:
             self._edge_queue.append(command)
@@ -865,27 +917,45 @@ class Milo:
 
     def edge_send_task(self, pid, task_id):
         """« Envoyer dans Edge » : remplit le prompt dans l'onglet de l'IA.
-        Maxence clique lui-même Envoyer dans la page : rien n'est envoyé ici."""
+        Maxence clique lui-même Envoyer dans la page : rien n'est envoyé ici.
+        L'onglet rempli est mémorisé pour relire exactement le même."""
         out, prep = self._edge_command("fill", pid, task_id)
         if not out["ok"]:
             raise ValueError(out["message"] or "L'extension Edge n'a pas pu remplir le prompt : "
                              "utilisez « Copier le prompt » en secours.")
+        project = self.get(pid)
+        task = self._find_task(project, task_id)
+        task["manual_status"] = "en attente de ton clic Envoyer dans Edge"
+        task["status"] = "en attente de ton clic Envoyer dans Edge"
+        task["edge_tab_url"] = out.get("tab_url") or task.get("edge_tab_url", "")
+        task["edge_tab_id"] = out.get("tab_id")
+        task["error"] = ""
+        project["status"] = "en attente d'envoi manuel"
+        self._save(project)
         return {"project_id": pid, "task_id": task_id, "page_url": prep["page_url"],
-                "prompt": prep["prompt"],
-                "message": out["message"] or (f"Prompt rempli dans Edge ({prep['label']}) : "
-                           "relisez-le, puis cliquez vous-même Envoyer dans la page de l'IA.")}
+                "prompt": prep["prompt"], "manual_status": task["manual_status"],
+                "message": "Prompt rempli dans Edge (" + prep["label"] + ") : "
+                           "en attente de ton clic Envoyer dans Edge. Relis-le, cliquez vous-même Envoyer "
+                           "dans la page de l'IA, attends la réponse, puis "
+                           "reviens dans Milo et clique « Récupérer le résultat »."}
 
     def edge_fetch_task(self, pid, task_id):
         """« Récupérer le résultat » : lit la dernière réponse visible dans
-        l'onglet de l'IA, sur clic explicite, puis tâche terminée + assemblage."""
+        l'onglet mémorisé de l'IA, sur clic explicite, puis tâche terminée,
+        assemblage mis à jour et tâches dépendantes relancées."""
         out, prep = self._edge_command("fetch", pid, task_id)
         if not out["ok"] or not out["result"].strip():
+            project = self.get(pid)
+            task = self._find_task(project, task_id)
+            task["manual_status"] = "clique Récupérer le résultat"
+            task["status"] = "clique Récupérer le résultat"
+            task["error"] = out["message"] or ""
+            self._save(project)
             raise ValueError(out["message"] or "Réponse pas encore prête dans Edge : attendez la "
                              "fin de la réponse, ou collez-la vous-même dans Milo.")
         project = self.submit_task_result(pid, task_id, out["result"])
         return {"project": project, "message": f"Résultat récupéré depuis Edge ({prep['label']}) : "
                 "tâche terminée, assemblage mis à jour."}
-
 
     def _save_imported_file(self, project, filename, data_url):
         m = re.match(r"data:([^;,]+)?(;base64)?,(.*)$", str(data_url or ""), re.S)
@@ -1313,13 +1383,15 @@ class Milo:
                 estimate = 0.0
                 if pid == "ollama":
                     score += 25  # illimité et privé : cadrage/revue en local d'abord
+                    if difficulty == "facile" and task_type in ("architecture", "review", "general"):
+                        score += 5  # cadrage/revue simple : local, pas besoin d'Edge
             else:
                 score -= min(30.0, estimate * 400)  # le coût compte, sans écraser le point fort
             score -= order_hint.get(pid, 9) * 0.01  # départage seulement
             if custom:
                 score -= custom.index(pid) * 0.01
             ranked.append({"provider": pid, "label": fiches[pid]["label"], "model": model,
-                           "channel": "api",
+                           "channel": "api", "channel_label": "API", "via_edge": False,
                            "tier": tier, "estimate_usd": estimate, "strength": strength,
                            "adjustment": adj, "score": round(score, 2)})
         return sorted(ranked, key=lambda c: -c["score"])
@@ -1503,6 +1575,12 @@ class Milo:
             avail = {pid: free_models(pid, ms) for pid, ms in avail.items()}
         prices = self._prices()
         learned = self.learning()
+        # 1.9.5 : Edge connecté + réglage activé -> les pages IA concourent.
+        # Une demande explicite (« via Edge », « pages IA »…) compte aussi :
+        # les tâches partiront en Page Edge, reprenables même si Edge se
+        # connecte après (copier/coller en secours).
+        wants_edge = bool(re.search(r"\b(edge|pages? ia|dans mon navigateur)\b", idea, re.I))
+        edge_active = self.edge_pages_setting() and (self.edge_status()["connected"] or wants_edge)
         total = 0.0
         for t in tasks:
             t["difficulty"] = assess_difficulty(t["brief"] + " " + idea, t["type"])
@@ -1517,16 +1595,20 @@ class Milo:
             ranked = self._rank_providers(
                 t["type"], t["difficulty"], avail, prices, learned,
                 min_tier=min(3, DIFFICULTY_TIER[t["difficulty"]] + bonus))
-            pages = self._page_candidates(t["type"], learned)
+            pages = self._page_candidates(t["type"], learned, t["difficulty"], edge_active)
             merged = sorted(ranked + pages, key=lambda c: -c["score"])
-            # Les deux canaux restent proposés : API d'abord si elle existe
-            # (automatique), page IA en choix manuel ; page par défaut seulement
-            # sans API disponible. Jamais d'envoi automatique sur une page.
+            # Les deux canaux restent proposés et affichés (API / Page Edge).
+            # Avec Edge connecté, le meilleur score gagne vraiment : Claude
+            # et ChatGPT prennent leurs points forts via Edge, coût API 0.
+            # Sans Edge, repli API gratuite/local. Jamais d'envoi automatique.
             t["candidates"] = merged[:6]
             t["channel"] = "api"
+            t["channel_label"] = "API"
+            t["via_edge"] = False
+            t["edge_tab_url"] = ""
             t["page_id"] = t["page_url"] = t["manual_status"] = t["prompt"] = ""
             if ranked or pages:
-                best = ranked[0] if ranked else pages[0]
+                best = merged[0] if edge_active else (ranked[0] if ranked else pages[0])
                 self._apply_candidate(t, best)
                 t["prompt"] = (f"Projet : {idea[:500]}\nTâche ({TASK_TYPES[t['type']]}) : {t['brief']}"
                                "\nRéponds en français, de façon complète mais sans bavardage.")
@@ -1541,6 +1623,7 @@ class Milo:
                 "distribution": [t["why"] for t in tasks if t.get("why")],
                 "learning_notes": learned["notes"],
                 "free_mode": self.free_mode(),
+                "edge_pages_active": edge_active,
                 "estimate_usd": 0.0 if self.free_mode() else round(total, 6),
                 "budget_usd": 0.0 if self.free_mode() else float(self.settings.get("milo_budget_project_usd", 5.0) or 0)}
 
@@ -2276,7 +2359,10 @@ class Milo:
                 for t in project["tasks"]:
                     if t.get("channel") == "page" and not t["status"].startswith("terminée") \
                             and all(d in done for d in t["depends_on"]) \
-                            and t.get("manual_status") != "envoyée, en attente du résultat":
+                            and t.get("manual_status") not in (
+                                "envoyée, en attente du résultat",
+                                "en attente de ton clic Envoyer dans Edge",
+                                "clique Récupérer le résultat"):
                         t["manual_status"] = "à envoyer"
                         t["status"] = "à envoyer"
                         t["prompt"] = self._task_prompt(project, t)
