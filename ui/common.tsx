@@ -102,13 +102,16 @@ export function Orb({ phase, size = 120 }: { phase: Phase; size?: number }) {
 export function ModelSelect(props: {
   providers: Provider[]; value: string; onChange: (v: string) => void;
   emptyLabel?: string; className?: string; id?: string;
+  only?: string[];  // fournisseurs affichés (vide/absent = tous) ; filtre d'affichage seulement
 }) {
-  const groups = props.providers.filter((p) => p.models.length);
+  const all = props.providers.filter((p) => p.models.length);
+  const groups = props.only?.length ? all.filter((p) => props.only!.includes(p.id)) : all;
   const known = groups.some((p) => p.models.some((m) => `${p.id}:${m}` === props.value));
+  const masked = !known && all.some((p) => p.models.some((m) => `${p.id}:${m}` === props.value));
   return (
     <select id={props.id} className={props.className} value={props.value} onChange={(e) => props.onChange(e.target.value)}>
       {props.emptyLabel !== undefined && <option value="">{props.emptyLabel}</option>}
-      {props.value && !known && <option value={props.value}>{props.value} (indisponible)</option>}
+      {props.value && !known && <option value={props.value}>{props.value} ({masked ? "masqué" : "indisponible"})</option>}
       {groups.map((p) => (
         <optgroup key={p.id} label={p.label}>
           {p.models.map((m) => <option key={m} value={`${p.id}:${m}`}>{m}</option>)}

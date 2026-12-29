@@ -413,7 +413,7 @@ export function ChatView({ state, active, setPhase, phase, toast, refreshState, 
             onChange={(e) => { setInput(e.target.value); e.target.style.height = "auto"; e.target.style.height = Math.min(e.target.scrollHeight, 220) + "px"; }}
             onKeyDown={onKey} aria-label="Message" />
           <div className="composer-bar">
-            <ModelSelect providers={state.providers} value={model} onChange={setModel}
+            <ModelSelect providers={state.providers} only={state.settings.model_picker_providers} value={model} onChange={setModel}
               emptyLabel={state.settings.milo_legacy_auto_route ? "Auto — ancien choix selon la tâche" : "Modèle par défaut"} className="select compact" />
             <div className="tools-pick" role="radiogroup" aria-label="Outil">
               {TOOLS.map(([k, l, t]) => <button key={k} role="radio" aria-checked={tool === k} className={`chip ${tool === k ? "on" : ""}`} title={t} onClick={() => setTool(k)}>

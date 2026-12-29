@@ -32,6 +32,7 @@ DEFAULTS = {
     "user_name": "",
     "personality": DEFAULT_PERSONALITY,
     "default_model": "",          # "fournisseur:modèle"
+    "model_picker_providers": ["ollama", "gemini"],  # fournisseurs affichés dans les listes de choix manuel ([] = tous ; les autres restent utilisables par Milo en coulisses)
     "auto_route": False,        # ancien routage automatique Jarvis : désactivé (voir milo_legacy_auto_route)
     "routes": {"code": "", "reasoning": "", "creative": "", "quick": "", "general": ""},
     "utility_model": "",          # modèle (idéalement rapide) pour mémoire / plans / vérification

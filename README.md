@@ -105,6 +105,7 @@ les adresses publiques sauf réglage explicite `milo_remote_allow_public`.
   (`https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1`). Les modèles de conversation sont
   listés du moins coûteux au plus puissant (`qwen-flash`, `qwen-turbo`, `qwen-plus`, `qwen-max`, puis le reste du catalogue).
 - Changement de modèle à tout moment, même au milieu d'une conversation, sans perdre l'historique ni la mémoire.
+- Listes de modèles simplifiées par défaut : seuls Ollama (local) et Gemini sont proposés au choix manuel (`model_picker_providers`) ; Claude, GPT et Qwen restent utilisables par Milo en coulisses. Pour tout réafficher : onglet Modèles, décochez « Listes de modèles simplifiées ».
 - Sélection automatique du modèle selon la tâche (programmation, raisonnement, rédaction, question rapide, général).
   La reconnaissance de la tâche repose sur des mots-clés et la longueur du message ; c'est vous qui associez un modèle à chaque type.
 - Bascule sur le modèle par défaut si le modèle choisi automatiquement échoue.
