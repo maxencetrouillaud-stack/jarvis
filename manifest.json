@@ -1,7 +1,7 @@
 {
  "app": "jarvis",
  "version": "0.8.6",
- "notes": "Milo 0.8.6 : le site s'ouvre à droite comme un artefact Claude, et le bouton +1 du compteur fonctionne",
+ "notes": "Milo 0.8.6 : site à droite comme un artefact Claude, bouton +1 réparé, navigateur internet vérifié pour de vrai (état honnête, bouton Tester)",
  "published": "2026-12-29",
  "files": {
   "Installer Jarvis.bat": {
@@ -13,8 +13,8 @@
    "size": 426
   },
   "README.md": {
-   "sha256": "151d0d1736bbf64e88bba620173f0a9db6cde6ce0d245a7968003e4a822e04ac",
-   "size": 45468
+   "sha256": "e3d274cd78da63f34be49e81fe1f491c861736b14da0c96d7f54573cd8a0dfe1",
+   "size": 45845
   },
   "install.ps1": {
    "sha256": "0b6372d629e8c0604269d3b0a7d7fd02fc5d3aef45e1660dfda4ba82ed5a29cc",
@@ -49,8 +49,8 @@
    "size": 42325
   },
   "jarvis_core/browser.py": {
-   "sha256": "136b7ce4c396cc833f6bc49a54f3abb5ca6fbdca2566780f6ab61945e7a49ab3",
-   "size": 44335
+   "sha256": "91d7271367c6e566e0e3bf6aebee84da81e13973105d8ed81968395cbad6e63f",
+   "size": 47062
   },
   "jarvis_core/collect.py": {
    "sha256": "b638ccb43ce727a12cd2e165befef1daba245039001272270064b539d733c29f",
@@ -129,8 +129,8 @@
    "size": 25243
   },
   "jarvis_core/studio_api.py": {
-   "sha256": "d410266ed7cd4b255b5c609eed112736a25f590b723f0ebb8f3144a0676d2ed3",
-   "size": 20220
+   "sha256": "8d0ece8e6f61f5d8faa089a6f4ffbe37667f58f7fd375e5774e2d32a76df1a79",
+   "size": 20311
   },
   "jarvis_core/tools.py": {
    "sha256": "738bf329e0da027601fb971699f3901e34e7f23b406206bb56a7c259151744e6",
@@ -193,8 +193,8 @@
    "size": 11866
   },
   "tests/test_studio.py": {
-   "sha256": "a0cc5e55340caf7ed5600da9abe2ad85489662556dc4e84447aa5ccb3f19ab76",
-   "size": 46888
+   "sha256": "e232e6e00d7b99be21c14aae1191e1dd0b919637302857078f0520d066d31d36",
+   "size": 49494
   },
   "tests/test_update.py": {
    "sha256": "c9dfc939d7204f024f4bd33393dcc74141b541a6c394b522783ba8e03c2700c6",
@@ -213,8 +213,8 @@
    "size": 17947
   },
   "ui/browser.tsx": {
-   "sha256": "e38629c20038f608c11d7bf53d83a81a4f14d2e25357e9b3954d25a2e930ee60",
-   "size": 18712
+   "sha256": "5ee568feba90b2732ec7b690b78ea09028008f693c4c8bfc44e7dd3117ebc086",
+   "size": 19433
   },
   "ui/center.tsx": {
    "sha256": "a112e2b293aab8e44e39d07cf17e305cc3f94e956826d8d2fd62c9192c800713",
@@ -281,16 +281,16 @@
    "size": 12520
   },
   "ui/workspace_settings.tsx": {
-   "sha256": "3d1ec68e911d2c93aac61df5d6cd47250752e7a18c0e34a6fe40776b3c728c2a",
-   "size": 15842
+   "sha256": "43145c7dc86bcf73dd5359d51aae56d84179d7e09f01a7aefdc53bce39a11c16",
+   "size": 16743
   },
   "web/app.css": {
    "sha256": "768fd6a641acbf1ab044a734351c041630dede4c43fb8df9bc6fd9a65b4da728",
    "size": 63906
   },
   "web/app.js": {
-   "sha256": "6e48396000fc9e03371951eb1fc9a6533cfc8cd3e7b304b3859f29e8977f734f",
-   "size": 605828
+   "sha256": "347c129cab323ebb5adff978b373b3f57e03bd41df7af693a842432009d962ec",
+   "size": 607180
   },
   "web/icon.svg": {
    "sha256": "565f170402e6bd608cfa9fb9712e7df88d8cb2163ede94e957d25a5c176e0c7d",
@@ -301,5 +301,5 @@
    "size": 387
   }
  },
- "ref": "79d5ed325ef92b1a99c1b84eaeccc02892e32a9b"
+ "ref": "7c8e48887bf195f9e7d67554e9f4e77df4883923"
 }
