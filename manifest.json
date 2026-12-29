@@ -1,7 +1,7 @@
 {
  "app": "jarvis",
- "version": "0.9.0",
- "notes": "Grand nettoyage : sphère, connaissances, chercheur, outils du chat, Images et Artefacts enlevés. Structure comme Claude : colonne de gauche, chats et projets, chaque projet avec son chat, résultat final à droite.",
+ "version": "0.9.1",
+ "notes": "Navigateur intégré : Google moteur de recherche par défaut (DuckDuckGo reste en option dans Réglages > Navigateur).",
  "published": "2026-12-29",
  "files": {
   "Installer Jarvis.bat": {
@@ -13,8 +13,8 @@
    "size": 426
   },
   "README.md": {
-   "sha256": "ecacf6a79f60e8ad15030b0544a757a7309f8084c6ace91f4ab1934644b0df1f",
-   "size": 11998
+   "sha256": "0c6cbee2a2377af2aa4d5842b59f9b46fb4509c744f6ef0353e80657a0cee7e7",
+   "size": 12071
   },
   "install.ps1": {
    "sha256": "0b6372d629e8c0604269d3b0a7d7fd02fc5d3aef45e1660dfda4ba82ed5a29cc",
@@ -29,7 +29,7 @@
    "size": 27304
   },
   "jarvis_core/__init__.py": {
-   "sha256": "6fdf54381172ae8d1fef657f70a6a368ab76ab60349e5568d41630bfc7a8d661",
+   "sha256": "a4dd438c3bdfebeacf27396b9c8e1084bbfceffcd546599153066b71a32100b7",
    "size": 102
   },
   "jarvis_core/__main__.py": {
@@ -49,12 +49,12 @@
    "size": 32817
   },
   "jarvis_core/browser.py": {
-   "sha256": "c28d5a30658c97cc0a43147158ab6a5b7303d6e2de659e31057d4e353cc417a4",
-   "size": 40894
+   "sha256": "16ba4ae36c8761c2d63dd26d19db58d426f742c1cfea06dbfec6e0c8ebd53875",
+   "size": 41068
   },
   "jarvis_core/config.py": {
-   "sha256": "1bbced0a0fcffca3ab78b87865f55ccf7531f16d5e35ca2530b9b83bd6274c32",
-   "size": 9018
+   "sha256": "a8df612c59fe6703515b3b0017d0aee3c8b0fde391bc176c3506dad38f99e0ea",
+   "size": 9912
   },
   "jarvis_core/extract.py": {
    "sha256": "7ac46c5bd0c96ffb14413a956bc0ad3facbde780c96c4712162c504804f02a07",
@@ -109,7 +109,7 @@
    "size": 24887
   },
   "package.json": {
-   "sha256": "c6109e7af2d71bf58b3ac4e118cc29df70e0e092540f1bed15f0b64b2283eafd",
+   "sha256": "06af30a290a54c1badce01ad2fe273fffd94c2d73fcbb2fd96beb5fe5e97f410",
    "size": 633
   },
   "run.py": {
@@ -133,16 +133,16 @@
    "size": 20879
   },
   "tests/test_core.py": {
-   "sha256": "44d812c8d548c4b449459267c3502b4ddccdacc0cea4fc304e61ecd8e95d3bb3",
-   "size": 29554
+   "sha256": "c98a6e00df52532cfc9da9a9e43721268e349cba02721a13da32b40e64bc5344",
+   "size": 30547
   },
   "tests/test_milo.py": {
    "sha256": "fca3b34b73927cdb3c2b330fc4832bc033d8bab02fa64af67304ff898d3e9eaf",
    "size": 57615
   },
   "tests/test_studio.py": {
-   "sha256": "2cfb89f2356d8209ac33aa2b8da814bc2342996a8784505684d0fdce1d59bd92",
-   "size": 34879
+   "sha256": "a530b3c0b6abfe4ab12fd91183230dfcfc70b078887834fc03e6b134b14cfe32",
+   "size": 36215
   },
   "tests/test_update.py": {
    "sha256": "c9dfc939d7204f024f4bd33393dcc74141b541a6c394b522783ba8e03c2700c6",
@@ -161,8 +161,8 @@
    "size": 5327
   },
   "ui/browser.tsx": {
-   "sha256": "eabddf990dfe5e395574408d7e5a93cc8a351c251d973c284a7db95e9bc0a808",
-   "size": 21062
+   "sha256": "5d4069bd7fe6de9a25d702256ca3d02cedddf619248206f07d1ffff9f3f12ccd",
+   "size": 21267
   },
   "ui/chat.tsx": {
    "sha256": "41937975d0281e71fe6a427584c6a1be4189b150c2c6b7e3bb64b518e57a4ca8",
@@ -197,16 +197,16 @@
    "size": 12520
   },
   "ui/workspace_settings.tsx": {
-   "sha256": "0fbc532d3c1102177670efe05a7eeffee7308fad56166555b6dc322625020212",
-   "size": 4118
+   "sha256": "f552818bfdb7c95ac265a48410885eb0c6da56e62d64ad27e0ff5391792bb6ff",
+   "size": 4751
   },
   "web/app.css": {
    "sha256": "abb6e17538c9e522e3d2197b4ad0c64e72ca98d4c36f90d1d2f4ac4ae9d27cf2",
    "size": 46561
   },
   "web/app.js": {
-   "sha256": "350a4e06f76695d7a4ea2febe90f827ae1ecd76fc900088ce9677d3879b05e96",
-   "size": 441146
+   "sha256": "b7d4032d06d3989f1362aa26b8ebb9b0a94f451d77dede051b280762c1a94893",
+   "size": 442020
   },
   "web/icon.svg": {
    "sha256": "565f170402e6bd608cfa9fb9712e7df88d8cb2163ede94e957d25a5c176e0c7d",
@@ -217,5 +217,5 @@
    "size": 387
   }
  },
- "ref": "beb9182c41365210ef42e1958b03313a58bcf074"
+ "ref": "496ca3d85d252a70f9f449225e33f242a4061530"
 }
