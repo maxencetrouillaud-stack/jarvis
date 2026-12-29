@@ -250,28 +250,20 @@ class BrainTests(Base):
         self.assertTrue(conv["title"].startswith("Rappelle-moi"))
         app.store.close()
 
-    def test_auto_routing_and_fallback(self):
+    def test_no_legacy_auto_routing(self):
+        # 0.8.9 : l'ancien routage automatique par mots-clés est retiré.
+        # Même un vieux réglage milo_legacy_auto_route dans settings.json ne
+        # doit plus changer le modèle : seul le modèle par défaut répond,
+        # Milo répartit les tâches de projet par points forts (milo.py).
         fa = self.fake("anthropic", lambda b: "depuis claude")
-        fg = self.fake("gemini", fail="surcharge")
-        app = make_app(self.tmp, {"anthropic": fa, "gemini": fg}, default_model="anthropic:modele-a",
-                       routes={"code": "gemini:modele-b"})
+        fg = self.fake("gemini", lambda b: "depuis gemini")
+        app = make_app(self.tmp, {"anthropic": fa, "gemini": fg}, default_model="anthropic:modele-a")
+        app.settings.data["milo_legacy_auto_route"] = True
+        app.settings.data["routes"] = {"code": "gemini:modele-b"}
         c = app.store.create_conversation()
-        # Par défaut, l'ancien routage automatique est désactivé : modèle par défaut.
         ev = run_chat(app, c["id"], "Écris une fonction Python qui trie une liste")
         self.assertEqual([e for e in ev if e["type"] == "meta"][0]["model"], "anthropic:modele-a")
-        # Réactivé explicitement, l'ancien mécanisme retrouve son comportement.
-        app.settings.update({"milo_legacy_auto_route": True})
-        ev = run_chat(app, c["id"], "Écris une fonction Python qui trie une liste")
-        metas = [e for e in ev if e["type"] == "meta"]
-        self.assertEqual(metas[0]["model"], "gemini:modele-b")
-        self.assertEqual(metas[0]["route"], "code")
-        self.assertEqual(metas[1]["model"], "anthropic:modele-a")  # secours après l'échec
         self.assertEqual(text_of(ev), "depuis claude")
-        ev = run_chat(app, c["id"], "Salut !")
-        self.assertEqual([e for e in ev if e["type"] == "meta"][0]["model"], "anthropic:modele-a")
-        app.settings.update({"milo_legacy_auto_route": False})
-        ev = run_chat(app, c["id"], "Écris une fonction Python")
-        self.assertEqual([e for e in ev if e["type"] == "meta"][0]["model"], "anthropic:modele-a")
         app.store.close()
 
     def test_no_model_and_failure_are_reported(self):
@@ -463,16 +455,22 @@ class Server(Base):
             src = (root / rel).read_text(encoding="utf-8")
             self.assertIn('meta[name="jarvis-token"]', src, rel)
             self.assertNotIn("Milo-token", src, rel)
+        main = (root / "ui/main.tsx").read_text(encoding="utf-8")
+        self.assertNotIn("Tableau de bord", main)   # 0.8.9 : onglet retiré
+        self.assertNotIn("DashboardView", main)
         server = (root / "jarvis_core/server.py").read_text(encoding="utf-8")
         self.assertIn('.replace("__JARVIS_TOKEN__", app.token)', server)
 
-    def test_assistant_name_migration(self):
-        # Ancien nom par défaut enregistré -> Milo ; nom personnalisé préservé.
+    def test_assistant_name_preserved_and_obsolete_settings_purged(self):
+        # 0.8.9 : plus de migration de nom ; un nom enregistré est préservé,
+        # et les réglages de l'ancien routage sont purgés au chargement.
         p = Path(self.tmp) / "settings.json"
-        p.write_text(json.dumps({"assistant_name": "Jarvis"}), encoding="utf-8")
-        self.assertEqual(Settings(p).get("assistant_name"), "Milo")
-        p.write_text(json.dumps({"assistant_name": "Capitaine"}), encoding="utf-8")
-        self.assertEqual(Settings(p).get("assistant_name"), "Capitaine")
+        p.write_text(json.dumps({"assistant_name": "Capitaine", "milo_legacy_auto_route": True,
+                                 "auto_route": True, "routes": {"code": "x"}}), encoding="utf-8")
+        st = Settings(p)
+        self.assertEqual(st.get("assistant_name"), "Capitaine")
+        for obsolete in ("milo_legacy_auto_route", "auto_route", "routes"):
+            self.assertNotIn(obsolete, st.all())
         self.assertEqual(self.call("GET", "/api/state", headers={"Host": "evil.example"})[0], 403)
         self.assertEqual(self.call("GET", "/api/state", headers={"Origin": "https://evil.example"})[0], 403)
         self.assertEqual(self.call("GET", "/../jarvis_core/server.py", token=False)[0], 404)
@@ -519,16 +517,26 @@ class Server(Base):
         self.app.store.add_message(cid, "user", "message précieux")
         self.app.store.add_memory("souvenir précieux")
         self.app.settings.update({"assistant_name": "Friday"})
+        proj = Path(self.tmp) / "milo_projects" / "compteur" / "resultat"
+        proj.mkdir(parents=True)
+        (proj / "index.html").write_text("<h1>Compteur</h1>", encoding="utf-8")
+        (Path(self.tmp) / "milo_projects" / "journal.jsonl").write_text("{}\n", encoding="utf-8")
         name = json.loads(self.call("POST", "/api/backups", {})[1])["name"]
         self.app.store.delete_conversation(cid)
         self.app.store.delete_memory(1)
         self.app.settings.update({"assistant_name": "Autre"})
+        (proj / "index.html").write_text("cassé", encoding="utf-8")
+        (Path(self.tmp) / "milo_projects" / "a-supprimer.txt").write_text("x", encoding="utf-8")
         self.assertEqual(self.app.store.stats()["messages"], 0)
         code, raw = self.call("POST", "/api/backups/restore", {"name": name})
         self.assertEqual(code, 200, raw)
         st = self.app.store.stats()
         self.assertEqual((st["messages"], st["memories"]), (1, 1))
         self.assertEqual(self.app.settings.get("assistant_name"), "Friday")
+        # les projets Milo sont restaurés tels quels, les fichiers ajoutés après sont retirés
+        self.assertEqual((proj / "index.html").read_text(encoding="utf-8"), "<h1>Compteur</h1>")
+        self.assertTrue((Path(self.tmp) / "milo_projects" / "journal.jsonl").exists())
+        self.assertFalse((Path(self.tmp) / "milo_projects" / "a-supprimer.txt").exists())
         self.assertTrue(self.app.store.search_memories("précieux"))
         self.assertEqual(len(json.loads(self.call("GET", "/api/backups")[1])), 2)  # + sauvegarde de sécurité
         self.assertEqual(self.call("POST", "/api/backups/restore", {"name": "../../x.zip"})[0], 400)

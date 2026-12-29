@@ -64,7 +64,6 @@ class EventBus:
         self._cond = threading.Condition()
         self._events = deque(maxlen=keep)
         self._seq = 0
-        self._hooks = []
 
     def publish(self, topic, **data):
         with self._cond:
@@ -72,23 +71,7 @@ class EventBus:
             ev = {"id": self._seq, "at": _now(), "topic": topic, **data}
             self._events.append(ev)
             self._cond.notify_all()
-            hooks = list(self._hooks)
-        for h in hooks:
-            try:
-                h(ev)
-            except Exception:
-                pass
         return ev
-
-    def subscribe(self, fn):
-        """Rappel synchrone appelé pour chaque événement (doit rester très court)."""
-        with self._cond:
-            self._hooks.append(fn)
-
-    def unsubscribe(self, fn):
-        with self._cond:
-            if fn in self._hooks:
-                self._hooks.remove(fn)
 
     @property
     def last_id(self):

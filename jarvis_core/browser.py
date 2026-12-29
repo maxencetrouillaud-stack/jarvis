@@ -496,9 +496,6 @@ class Chromium:
                     "links": pg.eval_on_selector_all("a[href]", "els => els.slice(0, 400).map(e => e.href)")}
         return self.call(go)
 
-    def html(self, tab_id):
-        return self.call(lambda: self.page(tab_id).content(), 20)
-
     def input(self, tab_id, action, **a):
         def go():
             pg = self.page(tab_id)

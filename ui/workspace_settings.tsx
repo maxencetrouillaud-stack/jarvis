@@ -167,20 +167,3 @@ export function WorkspaceSettings({ state, patch, toast, active }: { state: AppS
     </div>
   );
 }
-
-/** Carte du tableau de bord : chiffres réels de l'espace de travail. */
-export function WorkspaceCard({ state }: { state: AppState }) {
-  const w = state.workspace;
-  if (!w) return null;
-  return (
-    <div className="card"><h3>Espace de travail</h3>
-      <div className="tiles">
-        <div className="tile"><span>{w.projects}</span>Projets</div>
-        <div className="tile"><span>{w.artifacts}</span>Artefacts</div>
-        <div className="tile"><span>{w.images}</span>Images enregistrées</div>
-        <div className="tile"><span>{w.sources}</span>Sources web</div>
-        <div className="tile"><span>{w.missions}</span>Missions{w.missions_running ? ` (${w.missions_running} en cours)` : ""}</div>
-      </div>
-    </div>
-  );
-}

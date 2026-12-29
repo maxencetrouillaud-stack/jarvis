@@ -14,7 +14,6 @@ Principe (demandé par Maxence) :
   les étapes coûteuses, journal des coûts.
 
 L'ancien routage automatique de Milo (mots-clés -> modèle associé dans les
-réglages) est désactivé par défaut : voir ``milo_legacy_auto_route`` dans config.py
 et Brain.pick_model. Le nouveau moteur est ici.
 
 Accès distant : une file d'ordres authentifiée (jeton stocké dans le coffre de

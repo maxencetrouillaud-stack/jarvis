@@ -6,7 +6,7 @@ import { Artifact, ImageTile, MissionSteps, ProjectSelect, Resource, useEvents, 
 import { norm, SentenceStream, Voice, voiceSupport, VState } from "./voice";
 
 const NAV: [string, string, string][] = [["memoire", "memory", "la mémoire"], ["connaissances", "kb", "les connaissances"], ["reglages", "settings", "les réglages"],
-  ["tableau de bord", "dash", "le tableau de bord"], ["modeles", "models", "les modèles"], ["conversation", "chat", "la conversation"]];
+  ["tableau de bord", "settings", "les paramètres"], ["modeles", "models", "les modèles"], ["conversation", "chat", "la conversation"]];
 const VLABEL: Record<VState, string> = { off: "", standby: "En veille — dites le mot-clé", listening: "Je vous écoute", thinking: "Je réfléchis",
   speaking: "Je parle — parlez pour m'interrompre", error: "Micro indisponible" };
 
@@ -414,7 +414,7 @@ export function ChatView({ state, active, setPhase, phase, toast, refreshState, 
             onKeyDown={onKey} aria-label="Message" />
           <div className="composer-bar">
             <ModelSelect providers={state.providers} only={state.settings.model_picker_providers} onlyModels={state.settings.model_picker_only_models} value={model} onChange={setModel}
-              emptyLabel={state.settings.milo_legacy_auto_route ? "Auto — ancien choix selon la tâche" : "Modèle par défaut"} className="select compact" />
+              emptyLabel="Modèle par défaut" className="select compact" />
             <div className="tools-pick" role="radiogroup" aria-label="Outil">
               {TOOLS.map(([k, l, t]) => <button key={k} role="radio" aria-checked={tool === k} className={`chip ${tool === k ? "on" : ""}`} title={t} onClick={() => setTool(k)}>
                 {k && <Icon name={{ image: "image", artifact: "artifact", web: "globe" }[k]!} size={13} />}{l}</button>)}

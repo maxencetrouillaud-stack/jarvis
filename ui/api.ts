@@ -6,8 +6,8 @@ export interface Provider {
 }
 export interface Settings {
   assistant_name: string; user_name: string; personality: string; default_model: string;
-  model_picker_providers?: string[]; model_picker_only_models?: Record<string, string[]>; milo_legacy_auto_route?: boolean; milo_free_mode?: boolean; milo_strengths?: Record<string, any>; milo_remote_enabled?: boolean; milo_remote_bind?: string; milo_remote_port?: number;
-  auto_route: boolean; routes: Record<string, string>; utility_model: string; embedding_model: string;
+  model_picker_providers?: string[]; model_picker_only_models?: Record<string, string[]>; milo_free_mode?: boolean; milo_strengths?: Record<string, any>; milo_remote_enabled?: boolean; milo_remote_bind?: string; milo_remote_port?: number;
+  utility_model: string; embedding_model: string;
   memory_auto_extract: boolean; memory_top_k: number; search_past_conversations: boolean;
   deep_mode_default: boolean; temperature: number; max_tokens: number; backup_keep: number;
   orchestrator_decompose: string; orchestrator_verify: string; orchestrator_max_steps: number; orchestrator_max_calls: number;
@@ -20,7 +20,7 @@ export interface Stats {
   by_nature: Record<string, number>; projects: number; proposals: number; versions: number;
 }
 export interface AppState {
-  version: string; settings: Settings; providers: Provider[]; routes: Record<string, string>;
+  version: string; settings: Settings; providers: Provider[];
   categories: string[]; kinds: string[]; natures: string[]; strategies: Record<string, string>; stats: Stats; kb: Record<string, any>; modules: { key: string; label: string; color: string }[]; key_storage: string; data_dir: string;
   default_personality: string; embedding_active: string; first_run: boolean;
   workspace?: { projects: number; artifacts: number; images: number; sources: number; missions: number; missions_running: number };
@@ -119,5 +119,3 @@ export const fmtDate = (t: number) =>
 export const fmtBytes = (n: number) =>
   n < 1024 ? `${n} o` : n < 1048576 ? `${(n / 1024).toFixed(1)} Ko` : `${(n / 1048576).toFixed(1)} Mo`;
 export const shortModel = (ref?: string | null) => (ref ? ref.split(":").slice(1).join(":") : "");
-export const allModels = (ps: Provider[]) =>
-  ps.flatMap((p) => p.models.map((m) => ({ ref: `${p.id}:${m}`, name: m, provider: p.label, local: p.local })));

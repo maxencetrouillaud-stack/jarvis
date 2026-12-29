@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 import time
 import zipfile
 from pathlib import Path
@@ -38,6 +39,7 @@ class Backups:
                     if (self.home / f).exists():
                         z.write(self.home / f, f)
                 self._add_files(z)
+                self._add_milo_projects(z)
         finally:
             tmp_db.unlink(missing_ok=True)
             tmp_kb.unlink(missing_ok=True)
@@ -70,6 +72,23 @@ class Backups:
             if total > limit:
                 break
             z.write(p, "files/" + rel)
+
+    def _add_milo_projects(self, z, limit=300 * 1024 * 1024):
+        """Projets Milo : résultats, imports, journal et agents (home/milo_projects).
+
+        Sans eux, une restauration perdait tout le travail des projets. Les
+        liens symboliques sont ignorés et la taille totale est plafonnée."""
+        root = self.home / "milo_projects"
+        if not root.is_dir():
+            return
+        total = 0
+        for f in sorted(root.rglob("*")):
+            if f.is_symlink() or not f.is_file():
+                continue
+            total += f.stat().st_size
+            if total > limit:
+                break
+            z.write(f, "milo_projects/" + f.relative_to(root).as_posix())
 
     def _prune(self):
         keep = max(1, int(self.settings.get("backup_keep", 7)))
@@ -119,6 +138,22 @@ class Backups:
                         if files in dest.parents and ".." not in n:
                             dest.parent.mkdir(parents=True, exist_ok=True)
                             dest.write_bytes(z.read(n))
+                milo_names = [n for n in z.namelist()
+                              if n.startswith("milo_projects/") and not n.endswith("/")]
+                if milo_names:   # anciennes sauvegardes sans projets : on ne touche à rien
+                    root = (self.home / "milo_projects").resolve()
+                    staging = self.home / "_milo_projects_restore"
+                    shutil.rmtree(staging, ignore_errors=True)
+                    try:
+                        for n in milo_names:
+                            dest = (staging / n[len("milo_projects/"):]).resolve()
+                            if staging.resolve() in dest.parents and ".." not in n:
+                                dest.parent.mkdir(parents=True, exist_ok=True)
+                                dest.write_bytes(z.read(n))
+                        shutil.rmtree(root, ignore_errors=True)
+                        os.replace(staging, root)
+                    finally:
+                        shutil.rmtree(staging, ignore_errors=True)
                 if "settings.json" in z.namelist():
                     self.settings.data = _merge(DEFAULTS, json.loads(z.read("settings.json").decode("utf-8")))
                     self.settings.save()
