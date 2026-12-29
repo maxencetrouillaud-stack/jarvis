@@ -59,6 +59,17 @@ de réussir selon la difficulté estimée, vérifie le résultat localement et m
 niveau seulement si c'est insuffisant. Seules les tâches envoyées aux IA externes
 consomment leurs tokens, avec des briefs courts.
 
+**Mode gratuit (activé par défaut, réglage `milo_free_mode`)** : le mode Projet
+n'utilise que votre modèle Ollama local (illimité), Gemini Helium (palier
+gratuit) et les modèles Qwen du quota gratuit (`qwen-flash`, `qwen-turbo`) —
+code → Qwen gratuit sinon local, images/graphismes/longs documents → Gemini
+Helium, architecture/revue → local puis Helium. Claude et ChatGPT sont en
+pause : jamais appelés, aucune escalade vers un modèle payant, budget 0 et
+estimation affichée à 0. Si un agent gratuit échoue (quota épuisé, clé
+absente), Milo replie proprement sur le suivant, le local en dernier, avec un
+message clair dans la vue projet. Décochez « Mode gratuit » dans les réglages
+quand vous aurez des crédits API : le routage complet précédent reprend.
+
 Coûts sous contrôle : estimation avant lancement, plafond par projet
 (`milo_budget_project_usd`, 5 $ par défaut) et par fournisseur
 (`milo_budget_provider_usd`), validation demandée avant une étape estimée au-dessus

@@ -6,7 +6,7 @@ export interface Provider {
 }
 export interface Settings {
   assistant_name: string; user_name: string; personality: string; default_model: string;
-  model_picker_providers?: string[]; model_picker_only_models?: Record<string, string[]>; milo_legacy_auto_route?: boolean;
+  model_picker_providers?: string[]; model_picker_only_models?: Record<string, string[]>; milo_legacy_auto_route?: boolean; milo_free_mode?: boolean;
   auto_route: boolean; routes: Record<string, string>; utility_model: string; embedding_model: string;
   memory_auto_extract: boolean; memory_top_k: number; search_past_conversations: boolean;
   deep_mode_default: boolean; temperature: number; max_tokens: number; backup_keep: number;
