@@ -615,6 +615,14 @@ function RemoteSettings({ state, patch, toast, active }: { state: AppState; patc
         </div>
       )}
       <p className="muted small">À faire une seule fois sur ce PC, dans un terminal : <code>tailscale serve --bg {port}</code> — cela relie Milo à votre réseau Tailscale en HTTPS, sans ouvrir de port sur Internet. Ensuite, redémarrez Milo.</p>
+      <h4>Milo mobile (parler à Milo depuis ton téléphone)</h4>
+      <p className="muted small">
+        1. Installe <b>Tailscale</b> sur ton téléphone et connecte-toi avec le même compte que sur ce PC.<br />
+        2. Ouvre l'adresse Milo mobile de ce PC : <code>https://&lt;nom-du-pc&gt;.tail….ts.net/milo/mobile/</code> (le nom exact est dans Tailscale, sur ce PC).<br />
+        3. Colle le jeton d'accès distant ci-dessus, une seule fois : il reste stocké uniquement sur ton téléphone.<br />
+        4. Menu du navigateur → <b>« Ajouter à l'écran d'accueil »</b> : Milo devient une application plein écran, avec dictée au micro et historique.<br />
+        Ton PC doit être allumé avec Milo lancé. Pas d'appel vocal en temps réel : tu dictes ou écris, Milo répond par écrit (lecture vocale possible avec le bouton 🔊).
+      </p>
     </div>
   );
 }

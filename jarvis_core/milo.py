@@ -2836,14 +2836,52 @@ class Milo:
         token = self.remote_token()
         return bool(token) and bool(presented) and secrets.compare_digest(presented, token)
 
-    def submit_order(self, idea, approve_expensive=False):
-        """Ordre reçu de Muse (téléphone) : crée le projet et le lance."""
-        project = self.create(idea, source="distant", approve_expensive=approve_expensive)
+    def submit_order(self, idea, approve_expensive=False, source="distant"):
+        """Ordre reçu de Muse ou de Milo mobile (téléphone) : crée et lance."""
+        if source not in ("distant", "mobile"):
+            source = "distant"
+        project = self.create(idea, source=source, approve_expensive=approve_expensive)
         self.run_async(project["id"])
         return {"order_id": project["id"], "status": project["status"],
                 "estimate_usd": project["estimate_usd"],
                 "tasks": [{"title": t["title"], "provider": t["provider"],
                            "model": t["model"]} for t in project["tasks"]]}
+
+    def list_orders(self, limit=20):
+        """Ordres récents envoyés à distance (Muse, Milo mobile), récents d'abord."""
+        try:
+            limit = max(1, min(50, int(limit)))
+        except (TypeError, ValueError):
+            limit = 20
+        out = []
+        for s in self.list_projects():
+            if s.get("source") not in ("distant", "mobile"):
+                continue
+            out.append({"order_id": s["id"], "status": s["status"], "idea": s["idea"],
+                        "source": s["source"], "created": s.get("created"),
+                        "updated": s.get("updated"), "progress": s.get("progress"),
+                        "final": s.get("final")})
+            if len(out) >= limit:
+                break
+        return out
+
+    def _final_text(self, p):
+        """Résultat final lisible sur mobile (document texte, plafonné)."""
+        final = p.get("final") or {}
+        path = str(final.get("path") or "")
+        if not path or path.endswith(".html"):
+            return ""
+        ws = self._workspace(p["id"])
+        if not ws:
+            return ""
+        target = (ws / path).resolve()
+        try:
+            target.relative_to(ws.resolve())
+        except ValueError:
+            return ""
+        if target.is_file() and target.suffix.lower() in (".md", ".txt"):
+            return target.read_text(encoding="utf-8", errors="replace")[:20000]
+        return ""
 
     def order_status(self, oid):
         p = self.get(oid)
@@ -2851,8 +2889,14 @@ class Milo:
             return None
         final = p.get("final") or {}
         return {"order_id": p["id"], "status": p["status"], "idea": p["idea"],
+                "source": p.get("source", ""), "created": p.get("created"),
+                "updated": p.get("updated"), "progress": self._progress(p.get("tasks")),
                 "estimate_usd": p["estimate_usd"], "spent_usd": p.get("spent_usd", 0),
                 "final": {k: final.get(k) for k in ("status", "kind", "path", "message")} if final else None,
+                "final_text": self._final_text(p),
+                "chat": [{"role": c.get("role"), "at": c.get("at"),
+                          "text": str(c.get("text") or "")[:2000]}
+                         for c in (p.get("chat") or [])[-20:]],
                 "tasks": [{"title": t["title"], "status": t["status"],
                            "provider": t["provider"], "model": t["model"],
                            "channel": t.get("channel", "api"),
@@ -2861,45 +2905,107 @@ class Milo:
 
 
 def make_remote_handler(milo: Milo):
-    """API distante minimale, authentifiée par jeton Bearer.
+    """API distante + Milo mobile (PWA), authentifiée par jeton Bearer.
 
-    Routes : GET /milo/health · POST /milo/orders {idea, approve_expensive?}
-             GET /milo/orders/<id>
+    Routes : GET /milo/health · GET /milo/mobile/ (coquille PWA, sans jeton,
+             l'API derrière exige le jeton) · GET/POST /milo/orders
+             GET /milo/orders/<id> · POST /milo/orders/<id>/chat
     À n'exposer que sur un réseau privé (Tailscale) : voir README.
+    L'interface locale (8775) n'est jamais servie ici.
     """
+    mobile_dir = Path(__file__).resolve().parent.parent / "web" / "mobile"
+    mobile_files = {"/milo/mobile/": ("index.html", "text/html; charset=utf-8"),
+                    "/milo/mobile/index.html": ("index.html", "text/html; charset=utf-8"),
+                    "/milo/mobile/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+                    "/milo/mobile/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+                    "/milo/mobile/icon.svg": ("icon.svg", "image/svg+xml")}
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "Milo"
 
         def log_message(self, *a):
             pass
 
-        def _json(self, obj, code=200):
-            body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        def _send(self, body, code, ctype):
             self.send_response(code)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy",
+                             "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                             "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                             "connect-src 'self'; worker-src 'self'; manifest-src 'self'; "
+                             "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(body)
+
+        def _json(self, obj, code=200):
+            self._send(json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+                       code, "application/json; charset=utf-8")
+
+        def _host_ok(self):
+            """Garde d'hôte/origine : local ou réseau privé Tailscale uniquement."""
+            host = (self.headers.get("Host") or "").strip().lower()
+            hostname = host.rsplit(":", 1)[0].strip("[]") if host else ""
+            if hostname not in ("127.0.0.1", "localhost", "::1") and not hostname.endswith(".ts.net"):
+                return False
+            origin = (self.headers.get("Origin") or "").strip()
+            if origin:
+                o = urlparse(origin)
+                if o.scheme not in ("http", "https") or (o.netloc or "").lower() != host:
+                    return False
+            return True
 
         def _auth(self):
             presented = (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
             return milo.check_remote_token(presented)
 
+        def _body(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > 100_000:
+                raise ValueError("Ordre trop volumineux.")
+            return json.loads(self.rfile.read(n).decode("utf-8")) if n else {}
+
         def _dispatch(self, method):
-            path = urlparse(self.path).path
+            parsed = urlparse(self.path)
+            path = parsed.path
+            if not self._host_ok():
+                return self._json({"error": "Accès refusé : Milo mobile passe par ton réseau privé Tailscale, pas par Internet."}, 403)
             if path == "/milo/health" and method == "GET":
                 return self._json({"app": "milo", "ok": True})
+            if method == "GET" and path in ("/milo/mobile", "/milo/mobile/"):
+                name, ctype = mobile_files["/milo/mobile/"]
+                f = mobile_dir / name
+                if not f.is_file():
+                    return self._json({"error": "Milo mobile introuvable sur ce PC."}, 404)
+                return self._send(f.read_bytes(), 200, ctype)
+            if method == "GET" and path in mobile_files:
+                name, ctype = mobile_files[path]
+                f = mobile_dir / name
+                if not f.is_file():
+                    return self._json({"error": "Fichier Milo mobile introuvable."}, 404)
+                return self._send(f.read_bytes(), 200, ctype)
             if not self._auth():
                 return self._json({"error": "Jeton d'accès distant invalide ou absent."}, 401)
             try:
+                if path == "/milo/orders" and method == "GET":
+                    from urllib.parse import parse_qs
+                    limit = (parse_qs(parsed.query).get("limit") or ["20"])[0]
+                    return self._json({"orders": milo.list_orders(limit)})
                 if path == "/milo/orders" and method == "POST":
-                    n = int(self.headers.get("Content-Length") or 0)
-                    if n > 100_000:
-                        return self._json({"error": "Ordre trop volumineux."}, 413)
-                    body = json.loads(self.rfile.read(n).decode("utf-8")) if n else {}
-                    return self._json(milo.submit_order(str(body.get("idea") or ""),
-                                                        bool(body.get("approve_expensive"))), 201)
+                    body = self._body()
+                    return self._json(milo.submit_order(
+                        str(body.get("idea") or ""), bool(body.get("approve_expensive")),
+                        source=str(body.get("source") or "distant")), 201)
+                m = re.match(r"^/milo/orders/([\w-]+)/chat$", path)
+                if m and method == "POST":
+                    if not milo.get(m.group(1)):
+                        return self._json({"error": "Ordre introuvable."}, 404)
+                    body = self._body()
+                    milo.chat_message(m.group(1), str(body.get("text") or ""))
+                    return self._json(milo.order_status(m.group(1)))
                 m = re.match(r"^/milo/orders/([\w-]+)$", path)
                 if m and method == "GET":
                     status = milo.order_status(m.group(1))

@@ -1623,5 +1623,110 @@ class MiloSecondAccount196Test(unittest.TestCase):
         self.assertNotIn(".click()", content)  # jamais d'envoi automatique
         manifest = json.loads((root / "web/extension/manifest.json")
                               .read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "1.9.6")
+        self.assertEqual(manifest["version"], "1.9.7")
         self.assertNotIn("cookies", manifest["permissions"])
+
+
+class MiloMobile197Test(unittest.TestCase):
+    """1.9.7 : Milo mobile, chatbot PWA sur le téléphone, via Tailscale."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name)
+        self.settings = Settings(home / "settings.json")
+        self.keys = SecretStore(home / "keys.json")
+        self.milo = Milo(self.settings, self.keys, FakeBrain(FREE_MODELS), home)
+        self.token = self.milo.remote_token(create=True)
+        self.httpd = serve_remote(self.milo, "127.0.0.1", 0)
+        self.port = self.httpd.server_address[1]
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.tmp.cleanup()
+
+    def call(self, method, path, body=None, auth=None, headers=None):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{path}", method=method,
+            data=json.dumps(body).encode() if body is not None else None,
+            headers={"Content-Type": "application/json",
+                     **({"Authorization": f"Bearer {auth}"} if auth else {}),
+                     **(headers or {})})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                raw = r.read()
+                return r.status, raw, dict(r.headers)
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), dict(e.headers)
+
+    def jcall(self, *a, **kw):
+        code, raw, _ = self.call(*a, **kw)
+        return code, json.loads(raw)
+
+    def test_mobile_shell_pwa_without_token(self):
+        code, raw, headers = self.call("GET", "/milo/mobile/")
+        self.assertEqual(code, 200)
+        html = raw.decode("utf-8")
+        for label in ("Milo mobile", "manifest.webmanifest", "SpeechRecognition",
+                       "milo-mobile-token", "Ajouter à l'écran d'accueil",
+                       "speechSynthesis"):
+            self.assertIn(label, html)
+        self.assertNotIn(self.token, html)
+        self.assertIn("frame-ancestors 'none'", headers.get("Content-Security-Policy", ""))
+        code, raw, _ = self.call("GET", "/milo/mobile/manifest.webmanifest")
+        manifest = json.loads(raw)
+        self.assertEqual((code, manifest["display"], manifest["start_url"]),
+                         (200, "standalone", "/milo/mobile/"))
+        code, raw, _ = self.call("GET", "/milo/mobile/sw.js")
+        self.assertEqual(code, 200)
+        self.assertIn("/milo/orders", raw.decode())  # jamais l'API en cache
+
+    def test_mobile_orders_history_status_and_chat(self):
+        self.assertEqual(self.jcall("GET", "/milo/orders")[0], 401)
+        self.assertEqual(self.jcall("GET", "/milo/orders", auth="faux")[0], 401)
+        code, order = self.jcall("POST", "/milo/orders",
+                                 {"idea": "Crée une application de suivi",
+                                  "source": "mobile"}, auth=self.token)
+        self.assertEqual(code, 201)
+        code, listing = self.jcall("GET", "/milo/orders?limit=5", auth=self.token)
+        self.assertEqual(code, 200)
+        self.assertEqual([o["order_id"] for o in listing["orders"]],
+                         [order["order_id"]])
+        self.assertEqual(listing["orders"][0]["source"], "mobile")
+        code, status = self.jcall("GET", f"/milo/orders/{order['order_id']}",
+                                  auth=self.token)
+        self.assertEqual(code, 200)
+        for key in ("progress", "final_text", "chat", "tasks"):
+            self.assertIn(key, status)
+        code, status = self.jcall("POST", f"/milo/orders/{order['order_id']}/chat",
+                                  {"text": "Ajoute un bouton bleu"}, auth=self.token)
+        self.assertEqual(code, 200)
+        self.assertTrue(any("bouton bleu" in c["text"] for c in status["chat"]))
+        self.assertEqual(self.jcall("POST", "/milo/orders/inconnu/chat",
+                                    {"text": "salut"}, auth=self.token)[0], 404)
+
+    def test_mobile_host_and_origin_guard(self):
+        code, body = self.jcall("GET", "/milo/orders", auth=self.token,
+                                headers={"Host": "evil.example.com"})
+        self.assertEqual(code, 403)
+        self.assertIn("Tailscale", body["error"])
+        code, _ = self.jcall("GET", "/milo/orders", auth=self.token,
+                             headers={"Origin": "https://evil.example.com"})
+        self.assertEqual(code, 403)
+        code, _ = self.jcall("GET", "/milo/health",
+                             headers={"Host": "pcmaxou.tail7248ef.ts.net"})
+        self.assertEqual(code, 200)
+        # L'interface locale n'est jamais servie par le pont distant.
+        self.assertEqual(self.jcall("GET", "/", auth=self.token)[0], 404)
+        self.assertEqual(self.jcall("GET", "/api/milo/projects",
+                                    auth=self.token)[0], 404)
+
+    def test_mobile_notice_and_version(self):
+        root = Path(__file__).resolve().parent.parent
+        panels = (root / "ui/panels.tsx").read_text(encoding="utf-8")
+        for label in ("Milo mobile", "Ajouter à l'écran d'accueil", "Tailscale"):
+            self.assertIn(label, panels)
+        readme = (root / "README.md").read_text(encoding="utf-8")
+        self.assertIn("Milo mobile", readme)
+        self.assertIn("/milo/mobile/", readme)
+        from jarvis_core import __version__
+        self.assertEqual(__version__, "1.9.7")
