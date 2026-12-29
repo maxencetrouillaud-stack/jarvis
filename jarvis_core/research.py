@@ -673,7 +673,7 @@ class Researcher:
         try:
             doc_id = self.kb.ingest(
                 text[:140], [("", "\n".join(lines))], "recherche", support[0]["url"], f["category_id"], rel,
-                "Synthèse du chercheur de Jarvis ; citations courtes des sources indiquées",
+                "Synthèse du chercheur de Milo ; citations courtes des sources indiquées",
                 description=f"Chercheur autonome — {f['status']} — question : {f['question']}"[:400],
                 published=time.strftime("%Y-%m-%d"), embed=self.brain.embed if self.brain.embedding_ref() else None)
         except Duplicate as e:

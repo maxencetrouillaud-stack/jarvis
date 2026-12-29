@@ -31,7 +31,7 @@ def _opener(url: str):
 
 def _request(url, headers=None, body=None, timeout=TIMEOUT):
     data = json.dumps(body).encode("utf-8") if body is not None else None
-    h = {"Content-Type": "application/json", "User-Agent": "Jarvis/0.1"}
+    h = {"Content-Type": "application/json", "User-Agent": "Milo/0.1"}
     h.update(headers or {})
     req = urllib.request.Request(url, data=data, headers=h, method="POST" if data is not None else "GET")
     try:

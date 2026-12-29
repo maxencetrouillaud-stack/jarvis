@@ -33,7 +33,7 @@ DEFAULTS = {
     "personality": DEFAULT_PERSONALITY,
     "default_model": "",          # "fournisseur:modèle"
     "model_picker_providers": ["ollama", "gemini"],  # fournisseurs affichés dans les listes de choix manuel ([] = tous ; les autres restent utilisables par Milo en coulisses)
-    "auto_route": False,        # ancien routage automatique Jarvis : désactivé (voir milo_legacy_auto_route)
+    "auto_route": False,        # ancien routage automatique Milo : désactivé (voir milo_legacy_auto_route)
     "routes": {"code": "", "reasoning": "", "creative": "", "quick": "", "general": ""},
     "utility_model": "",          # modèle (idéalement rapide) pour mémoire / plans / vérification
     "embedding_model": "auto",    # "auto", "none" ou "fournisseur:modèle"
@@ -69,7 +69,7 @@ DEFAULTS = {
     "research_on_gap": "proposer",         # "proposer" une recherche quand la base ne sait pas, ou "jamais"
     "research_watch": True,                # veille : relancer les sujets suivis à leur échéance
     "update_check": True,          # chercher les mises à jour au démarrage puis toutes les 6 heures
-    "update_repo": "",             # dépôt GitHub public des versions (vide : dépôt officiel de Jarvis)
+    "update_repo": "",             # dépôt GitHub public des versions (vide : dépôt officiel de Milo)
     "voice_wake_word": "milo",   # mot-clé du mode mains libres
     "voice_handsfree": False,      # écoute permanente du mot-clé
     "voice_speak": True,           # lire les réponses à voix haute quand la demande est vocale
@@ -80,7 +80,7 @@ DEFAULTS = {
     "voice_followup_s": 12,        # durée d'écoute après une réponse, sans redire le mot-clé
     "apps": None,                  # applications que l'assistant a le droit de lancer (None = liste d'origine)
     # --- espace de travail : missions multi-outils, artefacts, navigateur, images (0.7)
-    "mission_auto_tools": True,    # Jarvis choisit seul les outils (images, artefacts, navigateur) depuis la conversation
+    "mission_auto_tools": True,    # Milo choisit seul les outils (images, artefacts, navigateur) depuis la conversation
     "mission_web_auto": True,      # une demande qui exige Internet déclenche une recherche web vérifiée
     "mission_confirm_plan": False, # valider chaque plan de mission avant son exécution
     "mission_max_steps": 8,

@@ -32,7 +32,7 @@ let lastId = -1;   // -1 : seulement les événements à venir
 async function loop() {
   for (;;) {
     try {
-      const r = await fetch(`/api/events?since=${lastId}`, { headers: { "X-Jarvis-Token": TOKEN } });
+      const r = await fetch(`/api/events?since=${lastId}`, { headers: { "X-Milo-Token": TOKEN } });
       if (!r.ok || !r.body) throw new Error(String(r.status));
       const reader = r.body.getReader();
       const dec = new TextDecoder();

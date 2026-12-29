@@ -187,7 +187,7 @@ export function ResearchTab(c: Ctx) {
             <button className="btn" onClick={() => start(t.question, "rapide", t.gap_id ? { origin: "lacune", gap_id: t.gap_id } : {})}>Rechercher</button></div>)}
       </div>
       <div className="card"><h3>Veille</h3>
-        <p className="muted small">Sujets que le chercheur relance régulièrement, en demandant d'abord les publications les plus récentes. {s.research_watch ? "La veille tourne tant que Jarvis est ouvert." : "La veille automatique est désactivée."}</p>
+        <p className="muted small">Sujets que le chercheur relance régulièrement, en demandant d'abord les publications les plus récentes. {s.research_watch ? "La veille tourne tant que Milo est ouvert." : "La veille automatique est désactivée."}</p>
         <div className="row wrap">
           <input className="input grow" value={topic} placeholder="Ex. : impression 3D métal" aria-label="Sujet de veille" onChange={(e) => setTopic(e.target.value)} />
           <select className="select" value={every} onChange={(e) => setEvery(+e.target.value)} aria-label="Fréquence">

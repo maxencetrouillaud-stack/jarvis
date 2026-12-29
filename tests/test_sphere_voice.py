@@ -170,7 +170,7 @@ class Apps(Base):
 
     def call(self, method, path, body=None):
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method,
-                                     headers={"Content-Type": "application/json", "X-Jarvis-Token": self.app.token},
+                                     headers={"Content-Type": "application/json", "X-Milo-Token": self.app.token},
                                      data=json.dumps(body).encode() if body is not None else None)
         try:
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=20) as r:

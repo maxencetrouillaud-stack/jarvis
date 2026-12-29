@@ -1,13 +1,13 @@
 """Navigateur intégré : onglets, historique, favoris, téléchargements, et deux moteurs d'affichage.
 
-- Moteur « lecture » (toujours disponible, sans installation) : Jarvis télécharge la page et l'affiche nettoyée
+- Moteur « lecture » (toujours disponible, sans installation) : Milo télécharge la page et l'affiche nettoyée
   (texte, titres, liens, tableaux, images) ; aucun script de la page ne s'exécute. Ne fonctionne pas pour les
   sites qui construisent tout leur contenu en JavaScript ni pour les pages qui demandent une connexion.
 - Moteur « Chromium » (si Playwright est installé) : un vrai navigateur (Edge ou Chrome déjà présents sur le PC,
-  sinon Chromium) piloté par Jarvis, sans fenêtre ; ses images sont affichées en direct dans Jarvis et vos clics,
+  sinon Chromium) piloté par Milo, sans fenêtre ; ses images sont affichées en direct dans Milo et vos clics,
   défilements et frappes lui sont transmis.
 
-L'agent web de Jarvis utilise les mêmes onglets (marqués « agent »), visibles en temps réel. Il respecte robots.txt,
+L'agent web de Milo utilise les mêmes onglets (marqués « agent »), visibles en temps réel. Il respecte robots.txt,
 ne remplit aucun formulaire, ne se connecte nulle part et ne télécharge rien sans votre accord.
 """
 import html
@@ -28,7 +28,7 @@ from pathlib import Path
 from . import extract
 from .collect import CollectError, fetch
 
-UA_TOKEN = "Jarvis"
+UA_TOKEN = "Milo"
 SEARCH_PAGES = {
     "duckduckgo": ("DuckDuckGo", "https://duckduckgo.com/?q={q}"),
     "qwant": ("Qwant", "https://www.qwant.com/?q={q}"),
@@ -82,7 +82,7 @@ def safe_filename(name):
 # ----------------------------------------------------------------------------- mode lecture
 class Reader(HTMLParser):
     """Transforme une page HTML en document sûr : liste blanche de balises, aucun attribut d'origine conservé
-    sauf les liens (réécrits en adresses absolues) et les images (servies par le proxy signé de Jarvis)."""
+    sauf les liens (réécrits en adresses absolues) et les images (servies par le proxy signé de Milo)."""
     DROP = {"script", "style", "noscript", "template", "iframe", "object", "embed", "svg", "canvas", "form", "input",
             "button", "select", "textarea", "video", "audio", "map", "dialog", "math"}
     LAYOUT = {"nav", "aside", "footer"}
@@ -982,7 +982,7 @@ class Browser:
                 self.chromium.error = ""
             self.install["state"] = "terminée" if ok and Chromium.installed() else "échec"
             if self.install["state"] == "échec" and ok:
-                self.install["log"].append("Playwright est installé mais n'est pas encore visible : redémarrez Jarvis.")
+                self.install["log"].append("Playwright est installé mais n'est pas encore visible : redémarrez Milo.")
             self.ws.bus.publish("browser", action="installation", state=self.install["state"])
         threading.Thread(target=run, daemon=True).start()
         return self.install_view()

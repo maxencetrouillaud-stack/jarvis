@@ -43,11 +43,11 @@ _IMAGE_STRONG = re.compile(
     rf"\b(?:transforme|convertis|change)\b[^.?!\n]{{0,40}}\ben (?:un )?(?:rendu|image|illustration|dessin|photo)\b|"
     rf"\b(?:modifie|retouche|am[ée]liore|agrandis|recadre)\b[^.?!\n]{{0,25}}\b(?:cette|l['’]|la|mon|ma|ton|ta) ?(?:image|photo|illustration|logo|rendu|dessin)\b|"
     rf"\billustration technique\b|\brendu (?:r[ée]aliste|3d|photor[ée]aliste)\b", re.I)
-_IMAGE_WEAK = re.compile(rf"^\W*(?:jarvis\W+)?(?:peux-tu |pourrais-tu )?(?:g[ée]n[èe]re|dessine|imagine)(?:-moi| moi)?\b|"
+_IMAGE_WEAK = re.compile(rf"^\W*(?:(?:milo|jarvis)\W+)?(?:peux-tu |pourrais-tu )?(?:g[ée]n[èe]re|dessine|imagine)(?:-moi| moi)?\b|"
                          r"\ben 3d\b|\bphotor[ée]aliste\b", re.I)
 _ART_STRONG = re.compile(rf"\b{_V_CREATE}(?:-moi| moi|-nous| nous)?\b[^.?!\n]{{0,60}}\b{_ART_NOUN}\b|\bartefact\b", re.I)
 _EDIT_START = re.compile(
-    r"^\W*(?:jarvis\W+)?(?:peux-tu |pourrais-tu |tu peux )?(?:change|changer|modifie|modifier|ajoute|ajouter|"
+    r"^\W*(?:(?:milo|jarvis)\W+)?(?:peux-tu |pourrais-tu |tu peux )?(?:change|changer|modifie|modifier|ajoute|ajouter|"
     r"enl[èe]ve|supprime|retire|remplace|mets|met|rends|agrandis|r[ée]duis|d[ée]place|corrige|am[ée]liore|traduis|"
     r"colore|passe|rajoute|augmente|diminue|centre|aligne|renomme|transforme|fais en sorte|inverse|affiche|cache|"
     r"masque|ralentis|acc[ée]l[èe]re|simplifie|optimise|utilise)\b", re.I)
@@ -73,7 +73,7 @@ INTENT_PROMPT = """Classe la demande de l'utilisateur d'un assistant. Réponds u
 Toutes les valeurs à false si une simple réponse écrite suffit.
 Contexte : {ctx}"""
 
-PLAN_PROMPT = """Tu es le cerveau central de Jarvis. Tu planifies une mission en choisissant les OUTILS de tes agents.
+PLAN_PROMPT = """Tu es le cerveau central de Milo. Tu planifies une mission en choisissant les OUTILS de tes agents.
 Outils disponibles :
 {tools}
 
@@ -91,12 +91,12 @@ QUERY_PROMPT = """Tu prépares une recherche web pour répondre à la demande ci
 recherche efficaces (mots-clés, langue la plus utile : français, ou anglais pour un sujet technique international).
 Réponds uniquement par un objet JSON : {"requetes": ["...", "..."], "scientifique": false}"""
 
-NOTES_PROMPT = """Tu es le chercheur de Jarvis. Voici une page web et la demande de l'utilisateur. Relève au plus 8
+NOTES_PROMPT = """Tu es le chercheur de Milo. Voici une page web et la demande de l'utilisateur. Relève au plus 8
 informations de la page UTILES pour la demande, chacune avec une citation EXACTE copiée mot pour mot de la page
 (10 à 40 mots). N'ajoute rien qui ne figure pas dans la page. Si la page n'apporte rien, réponds [].
 Réponds uniquement par un tableau JSON : [{"info": "...", "citation": "..."}]"""
 
-COMPARE_PROMPT = """Tu es le vérificateur de Jarvis. Voici des informations extraites de plusieurs sources numérotées.
+COMPARE_PROMPT = """Tu es le vérificateur de Milo. Voici des informations extraites de plusieurs sources numérotées.
 Regroupe celles qui disent la même chose, et repère les contradictions. Réponds uniquement par un objet JSON :
 {"points": [{"info": "...", "sources": [1, 3], "statut": "confirmée|source unique|contradictoire", "note": ""}]}
 « confirmée » seulement si au moins deux sources DIFFÉRENTES disent la même chose."""
@@ -169,7 +169,7 @@ class Missions:
         self._lock = threading.Lock()
         self._slots = threading.Semaphore(3)
         self._register_tools()
-        # missions laissées « en cours » par un arrêt de Jarvis : elles pourront être reprises
+        # missions laissées « en cours » par un arrêt de Milo : elles pourront être reprises
         self.ws._x("UPDATE missions SET status='interrompue', updated=? WHERE status IN ('en cours','en attente')",
                    (time.time(),))
 
@@ -910,7 +910,7 @@ class Missions:
                            + (f" — {s['summary']}" if s.get('summary') else "") for s in steps)
         user = (f"DEMANDE : {m['goal']}\n\nÉTAPES :\n{status}\n\nRÉSULTATS :\n{text[:30000]}\n\n"
                 f"CRÉATIONS :\n{chr(10).join(created) or '(aucune)'}\n\nSOURCES :\n{sources or '(aucune)'}")
-        name = self.settings.get("assistant_name") or "Jarvis"
+        name = self.settings.get("assistant_name") or "Milo"
         answer = ""
         try:
             for chunk in self.brain.stream(ref, SYNTH_PROMPT.format(name=name), [{"role": "user", "content": user}],

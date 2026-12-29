@@ -98,7 +98,7 @@ function App() {
     })();
   }, []);
 
-  useEffect(() => {   // signe de vie : en mode application, Jarvis s'arrête quand sa fenêtre est fermée
+  useEffect(() => {   // signe de vie : en mode application, Milo s'arrête quand sa fenêtre est fermée
     const t = setInterval(() => { api("POST", "/api/heartbeat", {}).catch(() => {}); }, 20000);
     return () => clearInterval(t);
   }, []);

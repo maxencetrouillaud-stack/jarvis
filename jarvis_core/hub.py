@@ -358,7 +358,7 @@ class Hub:
                             z.write(f, f"fichiers-origine/{f.name}")
                             n_files += 1
                 z.writestr("LISEZ-MOI.txt", (
-                    "Export de la base de connaissances de Jarvis\n"
+                    "Export de la base de connaissances de Milo\n"
                     f"Date : {time.strftime('%d/%m/%Y %H:%M')}\n\n"
                     f"documents.jsonl   : {len(docs)} documents (métadonnées, source, licence, texte, formules/tableaux/données)\n"
                     "souvenirs.jsonl   : mémoire personnelle\n"

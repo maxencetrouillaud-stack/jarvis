@@ -1,6 +1,6 @@
 """Faux serveurs reproduisant le format de fil des 5 API (Anthropic, OpenAI, Gemini, Qwen, Ollama).
 
-Ils servent uniquement aux tests automatiques : ils vérifient que Jarvis envoie des requêtes
+Ils servent uniquement aux tests automatiques : ils vérifient que Milo envoie des requêtes
 au bon format et sait lire les réponses en flux. Ils ne remplacent pas un essai avec une vraie clé.
 """
 import json
@@ -155,7 +155,7 @@ class FakeWeb:
                 web.hits.append(self.path)
                 if u.path == "/w/api.php":
                     q = {k: v[0] for k, v in parse_qs(u.query).items()}
-                    assert "Jarvis" in self.headers.get("User-Agent", "")
+                    assert "Milo" in self.headers.get("User-Agent", "")
                     if q.get("list") == "search":
                         words = q["srsearch"].lower().split()
                         res = [{"title": t, "snippet": f"<span class=\"searchmatch\">{t}</span> …"}
@@ -287,7 +287,7 @@ def png(rgb=(30, 144, 255), w=4, h=4):
 class FakeImages:
     """Faux point d'accès Gemini generateContent pour les modèles d'images (format de fil de l'API REST).
 
-    Il sert à vérifier que Jarvis envoie des requêtes au bon format et lit les images renvoyées ; il ne remplace
+    Il sert à vérifier que Milo envoie des requêtes au bon format et lit les images renvoyées ; il ne remplace
     pas un essai avec une vraie clé Gemini."""
 
     def __init__(self, models=("gemini-3.1-flash-image", "gemini-2.5-flash-image", "gemini-2.5-flash")):

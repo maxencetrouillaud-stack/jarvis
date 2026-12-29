@@ -11,7 +11,7 @@ export interface UpdateInfo {
 /** Redémarre le moteur puis recharge la fenêtre quand la nouvelle version répond. */
 export async function restartJarvis(toast: (t: string, k?: string) => void) {
   try { await api("POST", "/api/restart", {}); } catch (e: any) { toast(e.message, "error"); return; }
-  toast("Redémarrage de Jarvis…");
+  toast("Redémarrage de Milo…");
   const t0 = Date.now();
   await new Promise((r) => setTimeout(r, 1500));
   while (Date.now() - t0 < 60000) {
@@ -21,7 +21,7 @@ export async function restartJarvis(toast: (t: string, k?: string) => void) {
     } catch { /* pas encore redémarré */ }
     await new Promise((r) => setTimeout(r, 700));
   }
-  toast("Jarvis n'a pas redémarré : relancez-le depuis son raccourci.", "error");
+  toast("Milo n'a pas redémarré : relancez-le depuis son raccourci.", "error");
 }
 
 async function install(toast: (t: string, k?: string) => void, setU: (u: UpdateInfo) => void) {
@@ -45,14 +45,14 @@ export function UpdateBanner({ state, toast }: { state: AppState; toast: (t: str
   if (hide || !u) return null;
   if (u.installed && u.installed !== u.current) {
     return (
-      <div className="update-banner" role="status"><Icon name="check" /><span>La version <b>{u.installed}</b> est installée. Redémarrez Jarvis pour l'utiliser.</span>
+      <div className="update-banner" role="status"><Icon name="check" /><span>La version <b>{u.installed}</b> est installée. Redémarrez Milo pour l'utiliser.</span>
         <button className="btn primary" onClick={() => restartJarvis(toast)}>Redémarrer maintenant</button></div>
     );
   }
   if (!u.available) return null;
   return (
     <div className="update-banner" role="status"><Icon name="refresh" />
-      <span>Jarvis <b>{u.available}</b> est disponible{u.notes ? ` : ${u.notes.split("\n")[0]}` : ""}</span>
+      <span>Milo <b>{u.available}</b> est disponible{u.notes ? ` : ${u.notes.split("\n")[0]}` : ""}</span>
       {u.busy ? <span className="muted small">{u.busy} — {u.progress}</span> : <>
         <button className="btn primary" onClick={async () => { setU({ ...u, busy: "téléchargement", progress: "" }); await install(toast, setU); }}>Installer la mise à jour</button>
         <button className="link" onClick={() => setHide(true)}>Plus tard</button></>}
@@ -71,7 +71,7 @@ export function UpdateSettings({ state, patch, toast }: { state: AppState; patch
   }, [u?.busy]);
   const check = async () => {
     setBusy(true);
-    try { const r = await api<UpdateInfo>("POST", "/api/update/check", {}); setU(r); if (!r.error && !r.available) toast("Jarvis est à jour."); }
+    try { const r = await api<UpdateInfo>("POST", "/api/update/check", {}); setU(r); if (!r.error && !r.available) toast("Milo est à jour."); }
     catch (e: any) { toast(e.message, "error"); }
     setBusy(false);
   };

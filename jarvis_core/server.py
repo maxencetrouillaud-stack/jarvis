@@ -173,7 +173,7 @@ class HttpError(Exception):
 
 def make_handler(app: App):
     class Handler(BaseHTTPRequestHandler):
-        server_version = "Jarvis"
+        server_version = "Milo"
 
         def log_message(self, *a):
             pass
@@ -213,8 +213,8 @@ def make_handler(app: App):
             origin = self.headers.get("Origin")
             if origin and urlparse(origin).hostname not in ("127.0.0.1", "localhost", "::1"):
                 raise HttpError(403, "Origine refusée")
-            if api and not secrets.compare_digest(self.headers.get("X-Jarvis-Token") or "", app.token):
-                raise HttpError(401, "Jeton de session invalide — rechargez la fenêtre de Jarvis")
+            if api and not secrets.compare_digest(self.headers.get("X-Milo-Token") or "", app.token):
+                raise HttpError(401, "Jeton de session invalide — rechargez la fenêtre de Milo")
 
         def _dispatch(self, method):
             url = urlparse(self.path)
@@ -311,7 +311,7 @@ def make_handler(app: App):
                 self.end_headers()
                 self.wfile.write(data)
                 return
-            if path == "/media/p":   # images des pages lues en mode lecture (adresses signées par Jarvis)
+            if path == "/media/p":   # images des pages lues en mode lecture (adresses signées par Milo)
                 url = (q.get("u") or [""])[0]
                 if not url or not app.ws.check("p" + url, sig):
                     raise HttpError(403, "Adresse non autorisée")
@@ -352,7 +352,7 @@ def make_handler(app: App):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             # origine opaque (sandbox sans allow-same-origin) + aucune connexion réseau : le code généré ne peut ni
-            # lire l'interface de Jarvis ni appeler son API ni envoyer de données
+            # lire l'interface de Milo ni appeler son API ni envoyer de données
             self.send_header("Content-Security-Policy", ARTIFACT_CSP + "; sandbox allow-scripts allow-modals "
                              "allow-downloads allow-pointer-lock")
             self.send_header("Referrer-Policy", "no-referrer")
@@ -368,7 +368,7 @@ def make_handler(app: App):
             if last < 0:
                 last = app.bus.last_id   # première connexion de l'interface : seulement les événements à venir
             elif last > app.bus.last_id:
-                last = 0   # Jarvis a redémarré : on repart du début
+                last = 0   # Milo a redémarré : on repart du début
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
@@ -717,7 +717,7 @@ def serve(app: App, port: int):
 
 
 def _running_jarvis(port):
-    """Version du Jarvis qui écoute déjà sur ce port, ou None."""
+    """Version du Milo qui écoute déjà sur ce port, ou None."""
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(f"http://127.0.0.1:{port}/api/ping", timeout=1.5) as r:
@@ -728,7 +728,7 @@ def _running_jarvis(port):
 
 
 def open_window(url):
-    """Ouvre Jarvis dans sa propre fenêtre (mode application d'Edge ou Chrome), sinon dans le navigateur."""
+    """Ouvre Milo dans sa propre fenêtre (mode application d'Edge ou Chrome), sinon dans le navigateur."""
     cands = []
     if sys.platform == "win32":
         for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"),
@@ -763,7 +763,7 @@ def notify(text, title="Milo", gui=False):
 
 
 def _relaunch(port, gui):
-    """Démarre une nouvelle instance de Jarvis (après une mise à jour) une fois celle-ci arrêtée."""
+    """Démarre une nouvelle instance de Milo (après une mise à jour) une fois celle-ci arrêtée."""
     script = Path(__file__).resolve().parent.parent / "run.py"
     exe = sys.executable
     if sys.platform == "win32" and "WindowsApps" in exe:   # Python du Microsoft Store : passer par son alias
@@ -786,7 +786,7 @@ def main(argv=None):
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-window", action="store_true", help="ne pas ouvrir la fenêtre")
     ap.add_argument("--app", action="store_true",
-                    help="mode application : sans console, s'arrête quand la fenêtre de Jarvis est fermée")
+                    help="mode application : sans console, s'arrête quand la fenêtre de Milo est fermée")
     ap.add_argument("--wait", action="store_true", help="attendre que l'instance précédente soit arrêtée (redémarrage)")
     args = ap.parse_args(argv)
     gui = args.app or sys.stdout is None
@@ -811,13 +811,13 @@ def main(argv=None):
     for _ in range(20):
         running = _running_jarvis(port)
         if running and running != __version__:
-            notify(f"Une autre version de Jarvis ({running}) est encore ouverte sur ce PC.\n\n"
+            notify(f"Une autre version de Milo ({running}) est encore ouverte sur ce PC.\n\n"
                    f"Cette version-ci est la {__version__} : elle ne peut pas démarrer tant que l'ancienne tourne.\n"
-                   "Fermez l'ancienne (sa fenêtre noire, ou « Python » dans le Gestionnaire des tâches), puis relancez Jarvis.",
+                   "Fermez l'ancienne (sa fenêtre noire, ou « Python » dans le Gestionnaire des tâches), puis relancez Milo.",
                    gui=gui)
             return 1
         if running:
-            print(f"Jarvis tourne déjà : http://127.0.0.1:{port}")
+            print(f"Milo tourne déjà : http://127.0.0.1:{port}")
             if not args.no_window:
                 open_window(f"http://127.0.0.1:{port}/")
             return 0
@@ -828,7 +828,7 @@ def main(argv=None):
         except OSError:
             port += 1
     else:
-        notify("Impossible de trouver un port libre pour démarrer Jarvis.", gui=gui)
+        notify("Impossible de trouver un port libre pour démarrer Milo.", gui=gui)
         return 1
 
     app.httpd = httpd
@@ -847,7 +847,7 @@ def main(argv=None):
         app.brain.refresh_models()
 
     def watchdog():
-        """Mode application : Jarvis s'arrête quand sa fenêtre est fermée depuis 2 minutes
+        """Mode application : Milo s'arrête quand sa fenêtre est fermée depuis 2 minutes
         (la fenêtre envoie un signe de vie toutes les 20 secondes), sauf si un travail est en cours."""
         started = time.time()
         idle = float(os.environ.get("JARVIS_IDLE_SECONDS", 120))
@@ -856,7 +856,7 @@ def main(argv=None):
             quiet = time.time() - (app.last_ui or started)
             busy = not app.kbs.idle.is_set() or not app.research.idle.is_set()
             if quiet > (idle if app.last_ui else idle * 2.5) and not busy:
-                print("Fenêtre fermée : arrêt de Jarvis.")
+                print("Fenêtre fermée : arrêt de Milo.")
                 httpd.shutdown()
                 return
 
@@ -875,12 +875,12 @@ def main(argv=None):
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        print("\nArrêt de Jarvis.")
+        print("\nArrêt de Milo.")
     finally:
         httpd.server_close()
         app.close()
     if app.restart_requested:
-        print("Redémarrage de Jarvis.")
+        print("Redémarrage de Milo.")
         _relaunch(port, args.app)
     return 0
 

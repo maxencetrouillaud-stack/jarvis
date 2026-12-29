@@ -486,13 +486,13 @@ class Images(Base):
     def test_generate_edit_and_gallery(self):
         app = self.app()
         im = app.images
-        out = im.generate("Jarvis, génère-moi une maison moderne", "3d", "paysage", "2K", 2)
+        out = im.generate("Milo, génère-moi une maison moderne", "3d", "paysage", "2K", 2)
         self.assertEqual(len(out["images"]), 2)
         body = self.gi.bodies[0]
         self.assertTrue(self.gi.paths[0].endswith("/models/gemini-3.1-flash-image:generateContent"))
         self.assertEqual(body["generationConfig"]["responseFormat"]["image"], {"aspectRatio": "16:9", "imageSize": "2K"})
         self.assertIn("rendu 3D", body["contents"][0]["parts"][0]["text"])
-        self.assertNotIn("Jarvis,", body["contents"][0]["parts"][0]["text"])
+        self.assertNotIn("Milo,", body["contents"][0]["parts"][0]["text"])
         r = out["images"][0]
         self.assertEqual((r["kind"], r["saved"], r["meta"]["aspect"]), ("image", 0, "16:9"))
         self.assertEqual(app.ws.resource_bytes(r["id"])[0][:4], b"\x89PNG")
@@ -549,14 +549,14 @@ def llm(log=None, page_quote="Un treuil électrique de 500 kg convient à la plu
         if "Tu prépares une recherche web" in s:
             log.append("queries")
             return '{"requetes": ["treuil électrique 500 kg"], "scientifique": false}'
-        if "Tu es le chercheur de Jarvis" in s:
+        if "Tu es le chercheur de Milo" in s:
             log.append("notes")
             if "500 kg" in s:
                 return json.dumps([{"info": "Un treuil de 500 kg suffit en atelier", "citation": page_quote},
                                    {"info": "Inventé", "citation": "phrase qui n'existe pas dans la page du tout"}],
                                   ensure_ascii=False)
             return "[]"
-        if "Tu es le vérificateur de Jarvis" in s:
+        if "Tu es le vérificateur de Milo" in s:
             log.append("compare")
             return '{"points": [{"info": "500 kg suffit", "sources": [1], "statut": "confirmée"}]}'
         if "Tu planifies une mission" in s:
@@ -607,7 +607,7 @@ class Missions(Base):
 
     def test_intent_detection(self):
         for text, want in [
-            ("Jarvis, génère-moi une maison moderne en 3D.", None),               # ambigu : classé par le modèle
+            ("Milo, génère-moi une maison moderne en 3D.", None),               # ambigu : classé par le modèle
             ("Crée un logo pour mon projet.", ["image"]),
             ("Transforme cette pièce mécanique en rendu réaliste.", ["image"]),
             ("Fais-moi une illustration technique de ce mécanisme.", ["image"]),
@@ -632,7 +632,7 @@ class Missions(Base):
         log = []
         app = self.app(log)
         c = app.store.create_conversation()
-        ev = self.chat(app, c["id"], "Jarvis, génère-moi une maison moderne en 3D.")
+        ev = self.chat(app, c["id"], "Milo, génère-moi une maison moderne en 3D.")
         self.assertIn("intent", log)                                   # ambigu : le modèle a tranché
         done = [e for e in ev if e["type"] == "done"][0]
         self.assertEqual(len(done["meta"]["images"]), 1)
@@ -784,7 +784,7 @@ class Http(Base):
         httpd = serve(app, 0)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{httpd.server_address[1]}"
-        H = {"X-Jarvis-Token": app.token, "Content-Type": "application/json"}
+        H = {"X-Milo-Token": app.token, "Content-Type": "application/json"}
         op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
         def call(method, path, body=None, headers=H):

@@ -250,7 +250,7 @@ class Brain:
     def system_prompt(self, ref, memories, recalls, sources=(), relations=(), kb_miss=False, conflicts=(), habits="",
                       repeated=None):
         s = self.settings
-        name = s.get("assistant_name") or "Jarvis"
+        name = s.get("assistant_name") or "Milo"
         user = s.get("user_name") or "l'utilisateur"
         try:
             persona = s.get("personality").format(name=name, user=user)

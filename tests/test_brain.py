@@ -420,7 +420,7 @@ class BrainHttp(Base):
         import urllib.error
         import urllib.request
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method,
-                                     headers={"Content-Type": "application/json", "X-Jarvis-Token": self.app.token},
+                                     headers={"Content-Type": "application/json", "X-Milo-Token": self.app.token},
                                      data=json.dumps(body).encode() if body is not None else None)
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
@@ -439,8 +439,8 @@ class BrainHttp(Base):
         self.assertEqual(brain["runs"][0]["strategy"], "directe")
         self.assertIn("habits", brain)
         m = self.call("POST", "/api/memories", {"content": "L'utilisateur code en Python", "category": "connaissances",
-                                                "project": "Jarvis"})[1]
-        self.assertEqual((m["nature"], m["project"]), ("technique", "Jarvis"))
+                                                "project": "Milo"})[1]
+        self.assertEqual((m["nature"], m["project"]), ("technique", "Milo"))
         self.assertEqual(self.call("GET", "/api/memories?nature=technique")[1][0]["id"], m["id"])
         self.assertEqual(self.call("GET", "/api/memories?project=Autre")[1], [])
         self.call("PATCH", f"/api/memories/{m['id']}", {"content": "L'utilisateur code en Python et en TypeScript"})
@@ -449,12 +449,12 @@ class BrainHttp(Base):
         self.call("POST", f"/api/memories/{m['id']}/restore", {"version_id": v["versions"][0]["id"]})
         self.assertEqual(self.app.store.get_memory(m["id"])["content"], "L'utilisateur code en Python")
         pid = self.app.store.add_proposal(m["id"], "L'utilisateur code en Rust", "connaissances", 3, "durable", None,
-                                          "technique", "Jarvis", "test")
+                                          "technique", "Milo", "test")
         self.assertEqual(self.call("GET", "/api/state")[1]["stats"]["proposals"], 1)
         self.assertEqual(self.call("POST", f"/api/memories/proposals/{pid}", {"action": "n'importe"})[0], 400)
         code, res = self.call("POST", f"/api/memories/proposals/{pid}", {"action": "accepter"})
         self.assertEqual(res["memory"]["content"], "L'utilisateur code en Rust")
-        self.assertEqual(self.call("GET", "/api/memories/projects")[1][0]["project"], "Jarvis")
+        self.assertEqual(self.call("GET", "/api/memories/projects")[1][0]["project"], "Milo")
         st = self.call("POST", "/api/settings", {"memory_update_mode": "n'importe", "orchestrator_max_calls": 999})[1]
         self.assertEqual(st["settings"]["memory_update_mode"], "valider")
         self.assertEqual(st["settings"]["orchestrator_max_calls"], 40)

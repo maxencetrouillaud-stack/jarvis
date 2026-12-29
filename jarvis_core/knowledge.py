@@ -184,9 +184,9 @@ class Knowledge:
                 if not self.db.execute("SELECT 1 FROM categories WHERE name=? AND parent_id=?", (sub, tid)).fetchone():
                     self.db.execute("INSERT INTO categories(name,parent_id) VALUES(?,?)", (sub, tid))
         # une indexation interrompue par un arrêt est signalée, pas relancée en silence
-        self.db.execute("UPDATE jobs SET status='erreur', detail='interrompue par l''arrêt de Jarvis', finished=? "
+        self.db.execute("UPDATE jobs SET status='erreur', detail='interrompue par l''arrêt de Milo', finished=? "
                         "WHERE status IN ('en cours','en file')", (time.time(),))
-        self.db.execute("UPDATE research SET status='erreur', error='interrompue par l''arrêt de Jarvis', finished=? "
+        self.db.execute("UPDATE research SET status='erreur', error='interrompue par l''arrêt de Milo', finished=? "
                         "WHERE status IN ('en cours','en file')", (time.time(),))
         self.db.commit()
 

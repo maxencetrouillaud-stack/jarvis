@@ -109,7 +109,7 @@ export function ProjectsView({ toast, active, openConv, openArtifact, openUrl }:
             <button key={k as string} className={tab === k ? "on" : ""} onClick={() => setTab(k as string)}>{l}{n !== null && <i>{n}</i>}</button>))}
         </div>
         <div className="ptab">
-          {tab === "missions" && (d.missions.length === 0 ? <p className="muted pad">Aucune mission. Décrivez un objectif ci-dessus : Jarvis choisit les agents et les outils.</p>
+          {tab === "missions" && (d.missions.length === 0 ? <p className="muted pad">Aucune mission. Décrivez un objectif ci-dessus : Milo choisit les agents et les outils.</p>
             : d.missions.map((m: Mission) => <MissionCard key={m.id} m={m} toast={toast} onChange={() => loadDetail()} openConv={openConv} openArtifact={openArtifact} />))}
           {tab === "conversations" && (d.conversations.length === 0 ? <p className="muted pad">Aucune conversation rattachée. Dans une conversation, choisissez ce projet en haut du fil.</p>
             : <div className="plist">{d.conversations.map((x: any) => <button key={x.id} className="bitem" onClick={() => openConv(x.id)}><b>{x.title}</b><i>{fmtDate(x.updated)}</i></button>)}</div>)}

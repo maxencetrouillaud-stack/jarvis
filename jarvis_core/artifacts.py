@@ -1,10 +1,10 @@
 """Artefacts : créations interactives (applications web, composants React, schémas SVG, diagrammes, documents,
-présentations) générées par Jarvis, versionnées et affichées dans un cadre isolé.
+présentations) générées par Milo, versionnées et affichées dans un cadre isolé.
 
 Isolation : l'aperçu est chargé dans une iframe `sandbox="allow-scripts"` (origine opaque : aucun accès à
-l'interface de Jarvis, à son jeton ni à ses données) et le document reçoit une politique de sécurité qui bloque
+l'interface de Milo, à son jeton ni à ses données) et le document reçoit une politique de sécurité qui bloque
 toute connexion réseau (fetch, XHR, WebSocket, formulaires). Seules les bibliothèques de trois CDN publics
-(cdnjs, jsDelivr, unpkg) peuvent être chargées. Les images de Jarvis sont incorporées au rendu (jarvis-image:N).
+(cdnjs, jsDelivr, unpkg) peuvent être chargées. Les images de Milo sont incorporées au rendu (jarvis-image:N).
 """
 import base64
 import html
@@ -41,7 +41,7 @@ CSP = ("default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' " + " ".joi
        "font-src data: https://fonts.gstatic.com " + " ".join(CDNS) + "; img-src data: blob:; media-src data: blob:; "
        "connect-src 'none'; frame-src 'none'; worker-src blob:; form-action 'none'; base-uri 'none'")
 
-CREATE_PROMPT = """Tu es le développeur de Jarvis. Tu crées un ARTEFACT : une création interactive autonome, affichée dans
+CREATE_PROMPT = """Tu es le développeur de Milo. Tu crées un ARTEFACT : une création interactive autonome, affichée dans
 un cadre isolé SANS accès réseau.
 
 Type demandé : {kind}.
@@ -627,7 +627,7 @@ class Artifacts:
         user = f"DEMANDE :\n{brief}\n\n{self._context_block(context)}"
         raw = self.brain.complete(ref, system, [{"role": "user", "content": user}], max_tokens, 0.4)
         title, kind, code = parse_creation(raw, kind)
-        return self.create(title, kind, code, project_id, conv_id, mission_id, "création par Jarvis")
+        return self.create(title, kind, code, project_id, conv_id, mission_id, "création par Milo")
 
     def edit(self, ref, aid, instruction, selection=None, context=None, max_tokens=16000):
         a = self.get(aid)

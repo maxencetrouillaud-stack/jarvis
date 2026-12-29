@@ -1,7 +1,7 @@
-"""Mises à jour de Jarvis, sans archive à télécharger.
+"""Mises à jour de Milo, sans archive à télécharger.
 
 Chaque version publiée contient un fichier manifest.json : numéro de version, notes, et pour chaque fichier
-de l'application son empreinte SHA-256. Pour se mettre à jour, Jarvis :
+de l'application son empreinte SHA-256. Pour se mettre à jour, Milo :
   1. lit le manifeste publié (dépôt GitHub public) et le compare à celui qui est installé ;
   2. télécharge seulement les fichiers qui ont changé, dans un dossier d'attente ;
   3. vérifie l'empreinte de chacun (un fichier altéré ou incomplet arrête tout, rien n'est modifié) ;
@@ -111,7 +111,7 @@ class Updater:
         url = self.raw.format(repo=self.repo(), ref=ref, path=urllib.parse.quote(path))
         if ref == "main":   # contourne le cache de GitHub (5 minutes) pour voir tout de suite une nouvelle version
             url += f"?t={int(time.time())}"
-        req = urllib.request.Request(url, headers={"User-Agent": f"Jarvis/{__version__}", "Cache-Control": "no-cache"})
+        req = urllib.request.Request(url, headers={"User-Agent": f"Milo/{__version__}", "Cache-Control": "no-cache"})
         try:
             with self.opener.open(req, timeout=timeout) as r:
                 return r.read()
