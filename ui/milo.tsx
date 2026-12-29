@@ -169,6 +169,7 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
       <i>{TYPE_LABELS[t.type] || t.type} · {t.difficulty} · niveau {t.tier} ·{" "}
         {t.provider ? `${PROVIDER_LABELS[t.provider] || t.provider} (${t.model})` : "aucune IA disponible"} ·{" "}
         estimé {money(t.estimate_usd)}{inProject && t.cost_usd ? ` · coût ${money(t.cost_usd)}` : ""}</i>
+      {t.why && <small className="muted">{t.why}</small>}
       {t.status && <small className="muted">État : {t.status}{t.error ? ` — ${t.error}` : ""}</small>}
       {t.result && <details open={inProject}><summary>Résultat de {PROVIDER_LABELS[t.provider] || t.provider || "l'IA"}</summary>
         <Markdown text={t.result} /></details>}
@@ -188,8 +189,11 @@ export function MiloView({ toast, active }: { toast: Toast; active: boolean }) {
       <header className="panel-head"><div>
         <h2>Projet Milo</h2>
         <p className="muted">Donnez une idée : Milo la découpe sur ce PC, sans consommer de token,
-          répartit les tâches entre les IA (code → Qwen, graphismes → GPT, images → Gemini,
-          architecture et revue → Claude) et choisit le modèle le moins coûteux capable de réussir.
+          répartit les tâches selon les points forts de chaque IA (code → Qwen, graphismes → ChatGPT,
+          images et longs documents → Gemini, architecture et revue → Claude, cadrage et revue
+          en local en mode gratuit) : chaque IA fait son point fort, jamais la même tâche pour toutes.
+          Le plan explique chaque choix en une phrase, et les fiches points forts/faiblesses
+          sont visibles et modifiables dans l'onglet Modèles.
           Ensuite Milo récupère tout ce que les IA produisent, l'assemble et vous montre le
           résultat final à droite de l'écran : vous n'avez pas à chercher les morceaux dans chaque IA.</p>
       </div></header>

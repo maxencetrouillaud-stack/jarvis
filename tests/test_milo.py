@@ -635,3 +635,137 @@ class MiloFreeModeTest(unittest.TestCase):
         self.assertGreater(plan["estimate_usd"], 0)
         review = [t for t in plan["tasks"] if t["type"] == "review"][0]
         self.assertEqual(review["provider"], "anthropic")
+
+
+class MiloStrengthsTest(unittest.TestCase):
+    """Répartition selon les points forts : fiches, explication, apprentissage."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name)
+        self.settings = Settings(home / "settings.json")
+        self.keys = SecretStore(home / "keys.json")
+        # Sans Ollama, le plan vient des règles locales : tous les types de
+        # tâches demandés par l'idée sont présents, de façon déterministe.
+        self.brain = FakeBrain([m for m in FREE_MODELS if not m.startswith("ollama:")]
+                               + ["ollama:qwen3:4b"])
+        self.milo = Milo(self.settings, self.keys, self.brain, home)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _by_type(self, plan):
+        return {t["type"]: t for t in plan["tasks"]}
+
+    def test_strengths_sheets_complete_and_visible(self):
+        view = self.milo.strengths_view()
+        labels = [f["label"] for f in view["fiches"]]
+        self.assertEqual(labels, ["Claude", "ChatGPT", "Gemini", "Qwen", "Local (Ollama)"])
+        for fiche in view["fiches"]:
+            self.assertTrue(fiche["forces"] and fiche["faiblesses"], fiche["label"])
+            self.assertTrue(fiche["resume"] and fiche["cout"] and fiche["limites"])
+            self.assertEqual(set(fiche["scores"]),
+                             {"architecture", "code", "design", "image", "longdoc",
+                              "review", "writing", "research", "general"})
+            self.assertEqual(set(fiche["niveaux"]), {"1", "2", "3"})
+
+    def test_free_distribution_by_strength_and_explained(self):
+        # Mode gratuit par défaut : chaque tâche chez son spécialiste gratuit.
+        plan = self.milo.plan(
+            "Crée une application de suivi avec une belle interface, un logo, "
+            "une illustration et une documentation")
+        tasks = self._by_type(plan)
+        self.assertEqual(tasks["code"]["provider"], "qwen")
+        self.assertEqual(tasks["design"]["provider"], "gemini")
+        self.assertEqual(tasks["review"]["provider"], "ollama")
+        for t in plan["tasks"]:
+            self.assertIn(t["provider"], ("ollama", "gemini", "qwen"), t)
+            self.assertEqual(t["estimate_usd"], 0.0)
+            self.assertTrue(t["why"], t)  # chaque choix expliqué en une phrase
+            self.assertIn("→", t["why"])
+        self.assertIn("Code → Qwen : son point fort", tasks["code"]["why"])
+        self.assertIn("gratuit", tasks["code"]["why"])
+        self.assertEqual(plan["distribution"], [t["why"] for t in plan["tasks"] if t["why"]])
+        self.assertEqual(plan["estimate_usd"], 0.0)
+
+    def test_paid_distribution_by_strength(self):
+        self.settings.update({"milo_free_mode": False})
+        plan = self.milo.plan(
+            "Crée une application de suivi avec une belle interface, un logo, "
+            "une illustration et une documentation")
+        tasks = self._by_type(plan)
+        self.assertEqual(tasks["code"]["provider"], "qwen")        # code en volume, pas cher
+        self.assertEqual(tasks["design"]["provider"], "openai")    # graphismes
+        self.assertEqual(tasks["review"]["provider"], "anthropic")  # revue difficile
+        self.assertIn("Revue", tasks["review"]["why"])
+        self.assertIn("Claude", tasks["review"]["why"])
+
+    def test_unavailable_provider_skipped(self):
+        # Sans clé Qwen, le code va à la meilleure IA disponible suivante.
+        self.settings.update({"milo_free_mode": False})
+        self.brain.models = [m for m in self.brain.models if not m.startswith("qwen:")]
+        plan = self.milo.plan("Crée une application de suivi")
+        code = self._by_type(plan)["code"]
+        self.assertNotEqual(code["provider"], "qwen")
+        self.assertTrue(code["why"])
+
+    def test_editable_sheets_change_distribution(self):
+        # Maxence met le code local à 10/10 : la répartition suit sa fiche.
+        self.settings.update({"milo_strengths": {"ollama": {"scores": {"code": 10}}}})
+        plan = self.milo.plan("Crée une application de suivi")
+        self.assertEqual(self._by_type(plan)["code"]["provider"], "ollama")
+        # Notes bornées et fiches abîmées ignorées sans casser la répartition.
+        self.settings.update({"milo_strengths": {"ollama": {"scores": {"code": 99}},
+                                                 "inconnu": {"scores": {"code": 10}}}})
+        self.assertEqual(self.milo.strengths()["ollama"]["scores"]["code"], 10.0)
+        self.assertTrue(self.milo.plan("Crée une application de suivi")["tasks"])
+
+    def test_learning_avoids_repeated_failures_and_favors_success(self):
+        self.settings.update({"milo_free_mode": False})
+        before = self._by_type(self.milo.plan("Crée une application de suivi"))["code"]
+        self.assertEqual(before["provider"], "qwen")
+        for _ in range(4):  # Qwen rate le code, encore et encore
+            self.milo._journal({"kind": "attempt", "type": "code", "difficulty": "moyenne",
+                                "provider": "qwen", "model": "qwen-plus", "tier": 2,
+                                "cost_usd": 0.001, "ok": False, "escalated": True})
+        learned = self.milo.learning()
+        self.assertLess(learned["adjustments"]["code|qwen"]["adjustment"], -5)
+        self.assertTrue(any("Qwen évité" in n for n in learned["notes"]))
+        after = self._by_type(self.milo.plan("Crée une application de suivi"))["code"]
+        self.assertNotEqual(after["provider"], "qwen")  # Milo l'évite pour le code
+        # Réversible : réinitialisation = journal archivé, ajustements effacés.
+        out = self.milo.reset_learning()
+        self.assertTrue(out["reset"] and out["archive"])
+        self.assertEqual(self.milo.learning()["adjustments"], {})
+        again = self._by_type(self.milo.plan("Crée une application de suivi"))["code"]
+        self.assertEqual(again["provider"], "qwen")
+        # Réussites répétées : l'IA est favorisée, ajustement positif visible.
+        for _ in range(4):
+            self.milo._journal({"kind": "attempt", "type": "code", "difficulty": "moyenne",
+                                "provider": "qwen", "model": "qwen-plus", "tier": 2,
+                                "cost_usd": 0.001, "ok": True, "escalated": False})
+        self.milo._journal({"kind": "feedback", "type": "code", "provider": "qwen",
+                            "model": "qwen-plus", "rating": "bien"})
+        learned = self.milo.learning()
+        self.assertGreater(learned["adjustments"]["code|qwen"]["adjustment"], 5)
+        self.assertTrue(any("Qwen favorisé" in n for n in learned["notes"]))
+
+    def test_strengths_api_routes(self):
+        class App:
+            settings = self.settings
+            milo = self.milo
+            remote_httpd = None
+            ws = None
+        view = milo_api.handle(App(), "GET", "/api/milo/strengths", {}, lambda: {})
+        self.assertEqual(len(view["fiches"]), 5)
+        out = milo_api.handle(App(), "POST", "/api/milo/learning/reset", {}, lambda: {})
+        self.assertTrue(out["reset"])
+
+    def test_ui_strengths_section_and_why(self):
+        root = Path(__file__).resolve().parent.parent
+        panels = (root / "ui" / "panels.tsx").read_text(encoding="utf-8")
+        self.assertIn("Points forts des IA", panels)
+        self.assertIn("/api/milo/strengths", panels)
+        self.assertIn("milo_strengths", panels)
+        milo_ui = (root / "ui" / "milo.tsx").read_text(encoding="utf-8")
+        self.assertIn("t.why", milo_ui)
