@@ -1,7 +1,7 @@
 {
  "app": "jarvis",
- "version": "0.8.1",
- "notes": "Milo 0.8.1 : correctif urgent du jeton de session (l'interface envoyait l'ancien en-tête, écran « jeton invalide » après la 0.8.0)",
+ "version": "0.8.2",
+ "notes": "Milo : nom Milo partout, modèle local Ollama par défaut et Gemini Helium seul en secours",
  "published": "2026-12-29",
  "files": {
   "Installer Jarvis.bat": {
@@ -13,8 +13,8 @@
    "size": 426
   },
   "README.md": {
-   "sha256": "0d26c24e4059de42f54215fc170dfc72fa18099c7e4ab68c5d4d044eb80e42f5",
-   "size": 43117
+   "sha256": "f241945d9f94f2dfe360bf6427aadf1548f6cb0d4ac30d65c23114ca9156325a",
+   "size": 43210
   },
   "install.ps1": {
    "sha256": "0b6372d629e8c0604269d3b0a7d7fd02fc5d3aef45e1660dfda4ba82ed5a29cc",
@@ -29,7 +29,7 @@
    "size": 27304
   },
   "jarvis_core/__init__.py": {
-   "sha256": "4c5313a9993e02d5f6a08b3bd464d81632056fb34c6e31fc299f213e30374dad",
+   "sha256": "876243b884cce5751825cf21919c120b463112c0d9c69edb4343ef47e6c7cc2a",
    "size": 102
   },
   "jarvis_core/__main__.py": {
@@ -45,8 +45,8 @@
    "size": 5724
   },
   "jarvis_core/brain.py": {
-   "sha256": "b596a34d65fdcdde5276559cd54aa127c7c91943dc953a3a14a2f013a142ec48",
-   "size": 41909
+   "sha256": "28c65ada331513729e413728d8d6c6f3993ffb0974a3018b21e7b741067e88af",
+   "size": 42325
   },
   "jarvis_core/browser.py": {
    "sha256": "136b7ce4c396cc833f6bc49a54f3abb5ca6fbdca2566780f6ab61945e7a49ab3",
@@ -57,8 +57,8 @@
    "size": 34565
   },
   "jarvis_core/config.py": {
-   "sha256": "aa6c34c56d82f13e71a8aec9ef4cb464c7382599b72500c08e2112eda33946f2",
-   "size": 9832
+   "sha256": "dcfb0f933da9b2755707f16bd436d93be0c995e96b6f06d266642b5f18af0be7",
+   "size": 10387
   },
   "jarvis_core/extract.py": {
    "sha256": "b7d35ed781031a71d29be88a60eb680518bed23165effaeda9e53d6b4c344e88",
@@ -169,12 +169,12 @@
    "size": 25876
   },
   "tests/test_brain.py": {
-   "sha256": "1878c4501ff1b0a0f7b1699e3e74d8577b9b47d1f7a4996ce5d3d03a6df8f05c",
-   "size": 26826
+   "sha256": "5f7858352a3857f92ea45a76d8b3254e0a304884d27ca70d9bb4e9538d987088",
+   "size": 27268
   },
   "tests/test_core.py": {
-   "sha256": "ca62e6a358fdad72dff1def60f7cc1729a675cb1462510435d7c60e685e69c98",
-   "size": 27359
+   "sha256": "3a2c2c0ef655f2af14d7a83fb09e602736644cfd172424c1d032fca175b66373",
+   "size": 28489
   },
   "tests/test_knowledge.py": {
    "sha256": "f838b694e9ee512133de364cfb944e19491402d2bc20badbeebf4752e8483495",
@@ -205,8 +205,8 @@
    "size": 1094
   },
   "ui/api.ts": {
-   "sha256": "857328b280f32f1a8aa8a8b05885783b1e053aa9ded1699f9f9fb338e0247825",
-   "size": 7448
+   "sha256": "401def3ae44ebe660692e04ac79f7d1f7a760677f06e36150adf3cfa307996d0",
+   "size": 7501
   },
   "ui/artifacts.tsx": {
    "sha256": "49b59b66e3e4dfdc6266c88de29ae25883d27a8be0af6c7ef3999c5c6d01ae58",
@@ -221,12 +221,12 @@
    "size": 25503
   },
   "ui/chat.tsx": {
-   "sha256": "b2c41d09355fbf422e0a996f18e5607290324e1184eae277a6d508b906270e2c",
-   "size": 42567
+   "sha256": "237311bbd5999ed6d5e8e934a79b0a6d2462d6183fe370ea0a9205d0f5ccaaf9",
+   "size": 42620
   },
   "ui/common.tsx": {
-   "sha256": "de7d66f668c61a1a7d8eba2dba15e0c54cad4535e3bd906fbc7e485c858c41a9",
-   "size": 6819
+   "sha256": "49fcbeec6520839472d4d7224b36e0c41fc620b78aceccde74fa3e7bef75ac0e",
+   "size": 7176
   },
   "ui/images.tsx": {
    "sha256": "56a45b0a0ebb0f05c745b9575903f9677bf63261e7c08aa19a613aded9ec7f91",
@@ -249,8 +249,8 @@
    "size": 10800
   },
   "ui/panels.tsx": {
-   "sha256": "49d26987425a9898b9d9eb84ce22a146a49a861f0ec1bf6ce8ccd52213cbd398",
-   "size": 50536
+   "sha256": "506a02a0849d9f6b66071171cbd082ba903c1b029047696cef186467f5a453b4",
+   "size": 50759
   },
   "ui/projects.tsx": {
    "sha256": "f1f4cf07b89935f72e4e76e20b60b4f4d204930005c2691220fef05b1c2b0221",
@@ -281,16 +281,16 @@
    "size": 12520
   },
   "ui/workspace_settings.tsx": {
-   "sha256": "6776a9d490c05216a50bf1cd5ef5b3a03a3aaa5d412c49a66f6e0a9210b615fb",
-   "size": 15846
+   "sha256": "3d1ec68e911d2c93aac61df5d6cd47250752e7a18c0e34a6fe40776b3c728c2a",
+   "size": 15842
   },
   "web/app.css": {
    "sha256": "6e47cbb0856075c8b73d32f1018c93b21623d739084f4357dc9214fdc0262e49",
    "size": 61316
   },
   "web/app.js": {
-   "sha256": "a06787324b0aa63ab7872bda071d1872058958507273abd129bdb9447aed5426",
-   "size": 598551
+   "sha256": "931ab65e471334c90c42ddd70c50ebaac22fa8901d0d92fbaf657c296aeb6fde",
+   "size": 598968
   },
   "web/icon.svg": {
    "sha256": "565f170402e6bd608cfa9fb9712e7df88d8cb2163ede94e957d25a5c176e0c7d",
@@ -301,5 +301,5 @@
    "size": 387
   }
  },
- "ref": "7610fe9887c574b6908b75130f9a2be0b3d2f6f8"
+ "ref": "eca979ed915f7b66f5e78aa2ae3ed6cfc8ac8e18"
 }

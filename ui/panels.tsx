@@ -118,7 +118,7 @@ export function MemoryView({ state, active, toast, refreshState, startAdd, editI
   };
 
   const remove = async (m: Memory) => {
-    if (!window.confirm("Supprimer ce souvenir ?\n\nJarvis ne l'utilisera plus. Il reste récupérable en bas de cette page (souvenirs supprimés).")) return;
+    if (!window.confirm("Supprimer ce souvenir ?\n\nMilo ne l'utilisera plus. Il reste récupérable en bas de cette page (souvenirs supprimés).")) return;
     await api("DELETE", `/api/memories/${m.id}`).catch((e) => toast(e.message, "error"));
     reload();
   };
@@ -327,14 +327,14 @@ export function ModelsView({ state, setState, toast }: P) {
         <h3>Choix du modèle</h3>
         <div className="form">
           <label>Modèle par défaut
-            <ModelSelect providers={state.providers} only={s.model_picker_providers} value={s.default_model} emptyLabel="Premier modèle disponible"
+            <ModelSelect providers={state.providers} only={s.model_picker_providers} onlyModels={s.model_picker_only_models} value={s.default_model} emptyLabel="Automatique : Ollama local, sinon Gemini"
               onChange={(v) => patch({ default_model: v })} className="select" /></label>
           <label>Modèle utilitaire <small>mémoire, plans et vérification — un modèle rapide suffit</small>
-            <ModelSelect providers={state.providers} only={s.model_picker_providers} value={s.utility_model} emptyLabel="Le même que pour la réponse"
+            <ModelSelect providers={state.providers} only={s.model_picker_providers} onlyModels={s.model_picker_only_models} value={s.utility_model} emptyLabel="Le même que pour la réponse"
               onChange={(v) => patch({ utility_model: v })} className="select" /></label>
         </div>
-        <Toggle checked={!!s.model_picker_providers?.length} label="Listes de modèles simplifiées (Ollama local et Gemini seulement)"
-          hint="Masque Claude, GPT, Qwen, etc. dans les listes de choix manuel. Ils restent utilisables par Milo en coulisses (mode Projet) ; décochez pour tout réafficher."
+        <Toggle checked={!!s.model_picker_providers?.length} label="Listes de modèles simplifiées (Ollama local, Gemini en secours)"
+          hint="Modèle local Ollama par défaut, Gemini Helium seul en secours si Ollama est indisponible. Masque Claude, GPT, Qwen, etc. dans les listes de choix manuel. Ils restent utilisables par Milo en coulisses (mode Projet) ; décochez pour tout réafficher."
           onChange={(v) => patch({ model_picker_providers: v ? ["ollama", "gemini"] : [] })} />
         <Toggle checked={!!s.milo_legacy_auto_route} label="Ancien choix automatique selon la tâche (déconseillé)"
           hint="Ancien mécanisme par mots-clés, désactivé par défaut : Milo calcule désormais ses décisions localement (panneau Projet Milo). Activez-le seulement si vous voulez retrouver l'ancien comportement dans le chat."
@@ -343,7 +343,7 @@ export function ModelsView({ state, setState, toast }: P) {
           <div className="form routes">
             {Object.entries(state.routes).map(([k, label]) => (
               <label key={k}>{label}
-                <ModelSelect providers={state.providers} only={s.model_picker_providers} value={s.routes[k] || ""} emptyLabel="Modèle par défaut"
+                <ModelSelect providers={state.providers} only={s.model_picker_providers} onlyModels={s.model_picker_only_models} value={s.routes[k] || ""} emptyLabel="Modèle par défaut"
                   onChange={(v) => patch({ routes: { ...s.routes, [k]: v } })} className="select" /></label>
             ))}
           </div>

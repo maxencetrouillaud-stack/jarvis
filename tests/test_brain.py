@@ -67,8 +67,8 @@ class Analysis(unittest.TestCase):
 
 class ModelPicker(Base):
     def test_fallback_prefers_visible_providers(self):
-        # Sélecteur simplifié (Ollama + Gemini) : sans modèle par défaut,
-        # le repli choisit Ollama local plutôt que le premier fournisseur venu.
+        # Sélecteur simplifié (Ollama local + Gemini en secours) : sans modèle
+        # par défaut, le repli choisit Ollama local plutôt que le premier venu.
         fa = self.fake("anthropic", lambda b: "ok")
         fo = self.fake("ollama", lambda b: "ok")
         app = make_app(self.tmp, {"anthropic": fa, "ollama": fo})
@@ -83,6 +83,11 @@ class ModelPicker(Base):
         app.settings.update({"default_model": "", "model_picker_providers": []})
         cands, _, _ = app.brain.pick_model("auto", "Bonjour")
         self.assertTrue(cands[0].startswith("anthropic:"), cands)
+        # Ollama indisponible : Gemini prend le relais en secours.
+        fg = self.fake("gemini", lambda b: "ok", models=("gemini-4-neon", "gemini-helium"))
+        app2 = make_app(self.tmp, {"anthropic": fa, "gemini": fg}, default_model="", model_picker_providers=["ollama", "gemini"])
+        cands, _, _ = app2.brain.pick_model("auto", "Bonjour")
+        self.assertEqual(cands, ["gemini:gemini-helium"])  # un seul Gemini : Helium
 
 
 class Orchestration(Base):

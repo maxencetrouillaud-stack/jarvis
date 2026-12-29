@@ -23,11 +23,11 @@ export function WorkspaceSettings({ state, patch, toast, active }: { state: AppS
     catch (e: any) { toast(e.message, "error"); }
   };
   const installPillow = async () => {
-    if (!window.confirm("Installer Pillow ?\n\nJarvis va exécuter « pip install pillow » (environ 3 Mo depuis pypi.org). Ce module sert à réduire les images avant de les envoyer à Cloudflare pour une modification.")) return;
+    if (!window.confirm("Installer Pillow ?\n\nMilo va exécuter « pip install pillow » (environ 3 Mo depuis pypi.org). Ce module sert à réduire les images avant de les envoyer à Cloudflare pour une modification.")) return;
     try { await api("POST", "/api/images/install-pillow", {}); toast("Installation de Pillow lancée."); setTimeout(load, 1500); } catch (e: any) { toast(e.message, "error"); }
   };
   const install = async () => {
-    if (!window.confirm("Installer le moteur Chromium ?\n\nJarvis va exécuter « pip install playwright » (environ 40 Mo depuis pypi.org). Sous Windows, il utilisera ensuite Microsoft Edge déjà présent sur votre PC ; sinon, il téléchargera Chromium (environ 150 Mo).")) return;
+    if (!window.confirm("Installer le moteur Chromium ?\n\nMilo va exécuter « pip install playwright » (environ 40 Mo depuis pypi.org). Sous Windows, il utilisera ensuite Microsoft Edge déjà présent sur votre PC ; sinon, il téléchargera Chromium (environ 150 Mo).")) return;
     try { await api("POST", "/api/browser/install", {}); toast("Installation lancée : suivez la progression ci-dessous."); load(); } catch (e: any) { toast(e.message, "error"); }
   };
   const listModels = async () => {

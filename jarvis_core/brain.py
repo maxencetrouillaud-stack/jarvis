@@ -179,9 +179,16 @@ class Brain:
         default = self.settings.get("default_model")
         if default not in avail:
             # Repli : préférer un fournisseur visible dans le sélecteur
-            # (Ollama local puis Gemini par défaut), sinon le premier disponible.
+            # (Ollama local d'abord, Gemini en secours), sinon le premier disponible.
             visible = self.settings.get("model_picker_providers") or []
-            default = next((r for pid in visible for r in avail if r.startswith(pid + ":")), avail[0])
+            only_models = self.settings.get("model_picker_only_models") or {}
+            def _visible_refs(pid):
+                refs = [r for r in avail if r.startswith(pid + ":")]
+                allowed = only_models.get(pid)
+                if allowed:  # ex. Gemini : seul Helium, dans l'ordre de préférence
+                    refs = [f"{pid}:{m}" for m in allowed if f"{pid}:{m}" in refs]
+                return refs
+            default = next((r for pid in visible for r in _visible_refs(pid)), avail[0])
         route = classify(text)
         if requested and requested != "auto":
             if requested not in avail:
