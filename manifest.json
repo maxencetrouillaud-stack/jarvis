@@ -1,7 +1,7 @@
 {
  "app": "jarvis",
- "version": "0.9.3",
- "notes": "Certificats HTTPS réparés, Edge du PC utilisé sans téléchargement, Pages IA dans Edge déjà connecté",
+ "version": "1.9.3",
+ "notes": "Milo passe en version 1.9.3 (même application, nouveau numéro ; la suite sera 1.9.4, 1.9.5…)",
  "published": "2026-12-29",
  "files": {
   "Installer Jarvis.bat": {
@@ -13,8 +13,8 @@
    "size": 426
   },
   "README.md": {
-   "sha256": "a5131488f7a179594839e6989ccc30b7628a13be1b3294cdd6f0c6487f927ddb",
-   "size": 13792
+   "sha256": "972fe91f537b3ebc1942cf7460e8d5a6bd3b6dc68fda6a7bed874c43d45b0ad5",
+   "size": 14158
   },
   "install.ps1": {
    "sha256": "0b6372d629e8c0604269d3b0a7d7fd02fc5d3aef45e1660dfda4ba82ed5a29cc",
@@ -29,7 +29,7 @@
    "size": 27304
   },
   "jarvis_core/__init__.py": {
-   "sha256": "d77ceccf1d5c1ffa05259806ccf121c8b1a368430b1f525ec214d199b16a5743",
+   "sha256": "6b982e03cc37b66a7dcb09f39f6f7fac13187cd5c1d955ee47e4305eb7402fa4",
    "size": 102
   },
   "jarvis_core/__main__.py": {
@@ -117,7 +117,7 @@
    "size": 24887
   },
   "package.json": {
-   "sha256": "cdd363a8d610ae854cf52c7d1ecfef5188b4db2bf400d265f581c2da9dce62ce",
+   "sha256": "56245f1b1bdb65fdabd96bd5d96bc3947ec3f97c7c2ce11511c667ca97f1f8dd",
    "size": 633
   },
   "run.py": {
@@ -153,8 +153,8 @@
    "size": 38921
   },
   "tests/test_update.py": {
-   "sha256": "c9dfc939d7204f024f4bd33393dcc74141b541a6c394b522783ba8e03c2700c6",
-   "size": 12421
+   "sha256": "c70dc2b7730c0127cd00296315a1d1bcf1e8eafb68c01591f090f522b35e8707",
+   "size": 13508
   },
   "tests/test_voice_apps.py": {
    "sha256": "d333a9f0160504de9cfc8ca4296dc09173a12d43b63a05451064adc8675448fd",
@@ -225,5 +225,5 @@
    "size": 387
   }
  },
- "ref": "f582e7ec3273ec98e2a1066cd285514c9186233e"
+ "ref": "fed04625f9e9042a504e3d6e12e8f09a1ac73b91"
 }
