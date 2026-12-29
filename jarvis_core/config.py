@@ -104,6 +104,8 @@ DEFAULTS = {
         "anthropic": {"enabled": True, "base_url": "https://api.anthropic.com"},
         "openai": {"enabled": True, "base_url": "https://api.openai.com/v1"},
         "gemini": {"enabled": True, "base_url": "https://generativelanguage.googleapis.com/v1beta"},
+        # Qwen (Alibaba Cloud Model Studio, région Singapour ; adresse modifiable dans l'onglet Modèles)
+        "qwen": {"enabled": True, "base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"},
         "ollama": {"enabled": True, "base_url": "http://127.0.0.1:11434"},
     },
 }

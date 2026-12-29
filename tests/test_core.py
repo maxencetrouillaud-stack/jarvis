@@ -16,6 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fakes import Fake  # noqa: E402
 from jarvis_core import memory as mem  # noqa: E402
 from jarvis_core.brain import classify  # noqa: E402
+from jarvis_core.config import DEFAULTS  # noqa: E402
+from jarvis_core.keystore import ENV_NAMES  # noqa: E402
 from jarvis_core.providers import REGISTRY, ProviderError  # noqa: E402
 from jarvis_core.server import App, serve  # noqa: E402
 
@@ -60,13 +62,15 @@ class Base(unittest.TestCase):
 
 
 class Providers(Base):
-    def test_four_wire_formats(self):
-        for flavor in ("anthropic", "openai", "gemini", "ollama"):
+    def test_five_wire_formats(self):
+        models = {flavor: ("modele-a", "modele-b") for flavor in ("anthropic", "openai", "gemini", "ollama")}
+        models["qwen"] = ("qwen-flash", "qwen-plus")
+        for flavor, expected in models.items():
             with self.subTest(flavor):
-                f = self.fake(flavor, lambda b: "Bonjour à tous, voici un flux — été, çà et là.")
+                f = self.fake(flavor, lambda b: "Bonjour à tous, voici un flux — été, çà et là.", models=expected)
                 p = REGISTRY[flavor](f.url, "cle-test")
-                self.assertEqual(p.list_models()[:2], ["modele-a", "modele-b"])
-                out = "".join(p.stream("modele-a", "Tu es un test.", [
+                self.assertEqual(p.list_models()[:2], list(expected))
+                out = "".join(p.stream(expected[0], "Tu es un test.", [
                     {"role": "user", "content": "Salut"}, {"role": "assistant", "content": "Oui ?"},
                     {"role": "user", "content": "Dis bonjour"}]))
                 self.assertEqual(out, "Bonjour à tous, voici un flux — été, çà et là.")
@@ -83,9 +87,15 @@ class Providers(Base):
         fg = self.fake("gemini")
         REGISTRY["gemini"](fg.url, "cle-test").list_models()
         self.assertEqual({k.lower(): v for k, v in fg.requests[-1][2].items()}.get("x-goog-api-key"), "cle-test")
+        fq = self.fake("qwen", models=("qwen-flash",))
+        with self.assertRaises(ProviderError) as cm:
+            REGISTRY["qwen"](fq.url, "mauvaise").list_models()
+        self.assertIn("401", str(cm.exception))
+        REGISTRY["qwen"](fq.url, "cle-test").list_models()
+        self.assertEqual(fq.requests[-1][2].get("Authorization"), "Bearer cle-test")
 
     def test_retry_without_temperature(self):
-        for flavor in ("anthropic", "openai"):
+        for flavor in ("anthropic", "openai", "qwen"):
             f = self.fake(flavor, lambda b: "ok")
             out = "".join(REGISTRY[flavor](f.url, "cle-test").stream("sans-temperature", "", [{"role": "user", "content": "x"}]))
             self.assertEqual(out, "ok")
@@ -98,6 +108,33 @@ class Providers(Base):
     def test_openai_hides_non_chat_models(self):
         f = self.fake("openai")
         self.assertNotIn("text-embedding-3-small", REGISTRY["openai"](f.url, "k").list_models())
+
+    def test_qwen_registered_with_singapore_default(self):
+        self.assertIn("qwen", REGISTRY)
+        self.assertEqual(DEFAULTS["providers"]["qwen"]["base_url"],
+                         "https://dashscope-intl.aliyuncs.com/compatible-mode/v1")
+        self.assertEqual(ENV_NAMES["qwen"], "DASHSCOPE_API_KEY")
+
+    def test_qwen_hides_non_chat_models_and_orders_cheap_first(self):
+        f = self.fake("qwen", models=("qwen-max", "qwen3-coder-plus", "qwen-plus", "qwen-flash"))
+        # text-embedding-v4, qwen3-vl-plus, qwen-image-plus et deepseek-v3 (ajoutés par le faux
+        # serveur) sont écartés ; les modèles connus sont classés du moins coûteux au plus puissant.
+        self.assertEqual(REGISTRY["qwen"](f.url, "cle-test").list_models(),
+                         ["qwen-flash", "qwen-plus", "qwen-max", "qwen3-coder-plus"])
+
+    def test_qwen_error_is_reported(self):
+        f = self.fake("qwen", fail="quota dépassé")
+        with self.assertRaises(ProviderError) as cm:
+            list(REGISTRY["qwen"](f.url, "cle-test").stream(
+                "qwen-flash", "", [{"role": "user", "content": "x"}]))
+        self.assertIn("500", str(cm.exception))
+        self.assertIn("quota dépassé", str(cm.exception))
+
+    def test_qwen_embeddings(self):
+        f = self.fake("qwen", models=("qwen-flash",))
+        vec = REGISTRY["qwen"](f.url, "cle-test").embed("text-embedding-v4", "badminton")
+        self.assertEqual(len(vec), 4)
+        self.assertEqual(f.last_body()["model"], "text-embedding-v4")
 
 
 class Memory(Base):

@@ -1,4 +1,5 @@
-"""Connecteurs de modèles : Anthropic (Claude), OpenAI (GPT), Google (Gemini), Ollama (local).
+"""Connecteurs de modèles : Anthropic (Claude), OpenAI (GPT), Google (Gemini),
+Alibaba Cloud (Qwen), Ollama (local).
 
 Chaque connecteur expose la même interface :
     list_models() -> [str]
@@ -215,6 +216,61 @@ class Gemini(Provider):
         return j["embedding"]["values"]
 
 
+class Qwen(Provider):
+    """Qwen via Alibaba Cloud Model Studio (DashScope), API compatible OpenAI.
+
+    Adresse par défaut (réglages) : région internationale / Singapour,
+    https://dashscope-intl.aliyuncs.com/compatible-mode/v1
+    Alibaba recommande désormais le domaine propre à l'espace de travail
+    (https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1) ;
+    l'ancien domaine reste utilisable et l'adresse est modifiable dans l'onglet
+    Modèles. La clé API doit avoir été créée dans la même région que l'adresse.
+    """
+    id, label = "qwen", "Qwen (Alibaba Cloud)"
+    # Modèles de conversation mis en avant, du moins coûteux au plus puissant :
+    # le premier disponible devient le choix par défaut si Qwen est seul connecté.
+    PREFERRED = ("qwen-flash", "qwen-turbo", "qwen-plus", "qwen-max")
+
+    def _h(self):
+        return {"Authorization": f"Bearer {self.key}"}
+
+    def list_models(self):
+        j = _json(f"{self.base}/models", self._h(), timeout=20)
+        ids = [m["id"] for m in j.get("data", [])]
+        # Le catalogue Model Studio contient aussi des modèles d'embeddings,
+        # d'images, d'audio, de reranking et des modèles tiers : on ne garde que
+        # les Qwen de conversation textuelle.
+        skip = ("embedding", "rerank", "tts", "asr", "audio", "image", "ocr",
+                "-vl", "omni", "wan")
+        chat = [i for i in ids if i.startswith("qwen") and not any(s in i for s in skip)]
+        preferred = [m for m in self.PREFERRED if m in chat]
+        return preferred + sorted(m for m in chat if m not in preferred)
+
+    def stream(self, model, system, messages, temperature=0.7, max_tokens=4096):
+        msgs = ([{"role": "system", "content": system}] if system else []) + messages
+        # L'API compatible OpenAI de Model Studio attend « max_tokens »
+        # (et non « max_completion_tokens », propre à OpenAI).
+        body = {"model": model, "messages": msgs, "stream": True,
+                "temperature": temperature, "max_tokens": max_tokens}
+        resp = self._retry_without_temperature(
+            lambda b: _request(f"{self.base}/chat/completions", self._h(), b),
+            body, lambda b: b.pop("temperature", None))
+        with resp:
+            for ev in _sse(resp):
+                if ev.get("error"):
+                    err = ev["error"]
+                    raise ProviderError(str(err.get("message", err) if isinstance(err, dict) else err))
+                for ch in ev.get("choices", []):
+                    # « reasoning_content » (réflexion des modèles hybrides) n'est pas la réponse.
+                    txt = (ch.get("delta") or {}).get("content")
+                    if txt:
+                        yield txt
+
+    def embed(self, model, text):
+        j = _json(f"{self.base}/embeddings", self._h(), {"model": model, "input": text}, timeout=30)
+        return j["data"][0]["embedding"]
+
+
 class Ollama(Provider):
     id, label = "ollama", "Modèles locaux (Ollama)"
     needs_key = False
@@ -251,7 +307,7 @@ class Ollama(Provider):
         return j["embeddings"][0]
 
 
-REGISTRY = {c.id: c for c in (Anthropic, OpenAI, Gemini, Ollama)}
+REGISTRY = {c.id: c for c in (Anthropic, OpenAI, Gemini, Qwen, Ollama)}
 
 
 def split_ref(ref: str):

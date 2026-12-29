@@ -19,7 +19,7 @@ Ou, depuis un dossier de Jarvis déjà extrait : double-cliquer sur `Installer J
 L'installation copie Jarvis dans `%LOCALAPPDATA%\Programs\Jarvis`, crée les raccourcis « Jarvis » sur le Bureau
 et dans le menu Démarrer (icône bleue, sans fenêtre noire), l'inscrit dans « Applications installées » de Windows
 (désinstallation possible depuis Paramètres), puis le lance. Au premier démarrage : nom de l'assistant, votre prénom,
-puis une clé API (Claude, GPT ou Gemini) ou Ollama pour un modèle local hors ligne.
+puis une clé API (Claude, GPT, Gemini ou Qwen) ou Ollama pour un modèle local hors ligne.
 
 Fonctionnement de l'application : un clic sur le raccourci ouvre Jarvis dans sa propre fenêtre ; fermer la fenêtre
 arrête le moteur au bout de 2 minutes (sauf indexation ou recherche en cours, qui se terminent d'abord).
@@ -41,7 +41,12 @@ Vos données sont dans `%APPDATA%\Jarvis` (base `jarvis.db`, réglages, clés, s
 ## Ce qui est terminé et testé
 
 **Cerveau**
-- Quatre connecteurs : Claude (Anthropic), GPT (OpenAI), Gemini (Google), modèles locaux (Ollama), réponses en flux.
+- Cinq connecteurs : Claude (Anthropic), GPT (OpenAI), Gemini (Google), Qwen (Alibaba Cloud), modèles locaux (Ollama), réponses en flux.
+- Qwen passe par Alibaba Cloud Model Studio (API compatible OpenAI) : créez la clé dans la région Singapour
+  (https://www.alibabacloud.com/help/model-studio/get-api-key), puis collez-la dans l'onglet Modèles. L'adresse par
+  défaut est celle de Singapour ; vous pouvez la remplacer par le domaine de votre espace de travail Model Studio
+  (`https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1`). Les modèles de conversation sont
+  listés du moins coûteux au plus puissant (`qwen-flash`, `qwen-turbo`, `qwen-plus`, `qwen-max`, puis le reste du catalogue).
 - Changement de modèle à tout moment, même au milieu d'une conversation, sans perdre l'historique ni la mémoire.
 - Sélection automatique du modèle selon la tâche (programmation, raisonnement, rédaction, question rapide, général).
   La reconnaissance de la tâche repose sur des mots-clés et la longueur du message ; c'est vous qui associez un modèle à chaque type.
@@ -56,7 +61,7 @@ Vos données sont dans `%APPDATA%\Jarvis` (base `jarvis.db`, réglages, clés, s
 - Catégories, importance de 1 à 5 (5 = toujours rappelé), souvenirs temporaires avec date d'expiration.
 - Consultation, ajout, modification, suppression, recherche.
 - Recherche plein texte (FTS5) + vecteurs stockés dans la base. Par défaut, vecteurs locaux par mots
-  et trigrammes (hors ligne). Recherche par le sens en option, avec un modèle d'embeddings Ollama, OpenAI ou Gemini.
+  et trigrammes (hors ligne). Recherche par le sens en option, avec un modèle d'embeddings Ollama, OpenAI, Gemini ou Qwen (`qwen:text-embedding-v4`).
 - Rappel des passages d'anciennes conversations en rapport avec la question ; recherche dans les conversations.
 
 **Interface**
