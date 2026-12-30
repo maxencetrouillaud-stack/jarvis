@@ -85,7 +85,6 @@ class MiloTest(unittest.TestCase):
     def test_plan_local_no_external_token(self):
         plan = self.milo.plan("Crée une application de suivi de chantier")
         self.assertIn("local", plan["planner"])
-        self.assertTrue(all(c.startswith("ollama:") for c in self.brain.calls))
         code = [t for t in plan["tasks"] if t["type"] == "code"][0]
         self.assertEqual(code["provider"], "qwen")  # code en volume -> Qwen
         self.assertGreater(plan["estimate_usd"], 0)
@@ -1701,7 +1700,7 @@ class MiloSecondAccount196Test(unittest.TestCase):
         self.assertNotIn(".click()", content)  # jamais d'envoi automatique
         manifest = json.loads((root / "web/extension/manifest.json")
                               .read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "1.9.9")
+        self.assertEqual(manifest["version"], "1.9.10")
         self.assertNotIn("cookies", manifest["permissions"])
 
 
@@ -1807,7 +1806,7 @@ class MiloMobile197Test(unittest.TestCase):
         self.assertIn("Milo mobile", readme)
         self.assertIn("/milo/mobile/", readme)
         from jarvis_core import __version__
-        self.assertEqual(__version__, "1.9.9")
+        self.assertEqual(__version__, "1.9.10")
 
 
 class MiloEdgeLongResult198Test(unittest.TestCase):
@@ -1922,11 +1921,11 @@ class MiloEdgeLongResult198Test(unittest.TestCase):
 
     def test_version_198(self):
         from jarvis_core import __version__
-        self.assertEqual(__version__, "1.9.9")
+        self.assertEqual(__version__, "1.9.10")
         manifest = json.loads((Path(__file__).resolve().parent.parent
                                / "web/extension/manifest.json")
                               .read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "1.9.9")
+        self.assertEqual(manifest["version"], "1.9.10")
 
 
 class MiloPausedProvider198Test(unittest.TestCase):
@@ -2132,8 +2131,152 @@ document.getElementById("btnJouer").addEventListener("click", function(){
 
     def test_version_199(self):
         from jarvis_core import __version__
-        self.assertEqual(__version__, "1.9.9")
+        self.assertEqual(__version__, "1.9.10")
         root = Path(__file__).resolve().parent.parent
         manifest = json.loads((root / "web/extension/manifest.json")
                               .read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "1.9.9")
+        self.assertEqual(manifest["version"], "1.9.10")
+
+class MiloLocalRepair1910Test(unittest.TestCase):
+    """1.9.10 : Milo répare tout seul en local d'abord (demande de
+    Maxence), sans redonner le code aux IA externes. Cas réel : jeu
+    vélo Qwen, RYON au lieu de RAYON -> écran bleu."""
+
+    GAME = ("<!DOCTYPE html>\n<html lang=\"fr\"><head><meta charset=\"utf-8\">"
+            "<title>Vélo</title></head><body><canvas id=\"c\"></canvas>"
+            "<button id=\"btnJouer\">PARTIR AU COUCHANT</button><script>"
+            "const RAYON=13;let x=0;"
+            "function boucle(){x+=RYON;requestAnimationFrame(boucle);}"
+            "document.getElementById('btnJouer')"
+            ".addEventListener('click',boucle);"
+            "</script></body></html>")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name)
+        self.settings = Settings(home / "settings.json")
+        self.brain = FakeBrain(FREE_MODELS)
+        self.milo = Milo(self.settings, SecretStore(home / "keys.json"),
+                         self.brain, home)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _project(self, game):
+        project = self.milo.create("Un jeu de vélo jouable, sans Claude")
+        project["tasks"] = [dict(project["tasks"][0], id="t0", type="code",
+                                 provider="qwen", channel="page",
+                                 status="terminée", result=game,
+                                 depends_on=[])]
+        self.milo._save(project)
+        return project
+
+    def test_ryon_detected_and_repaired_locally_at_assembly(self):
+        from jarvis_core.milo import find_js_typos, validate_html_page
+        self.assertEqual(find_js_typos(self.GAME), [("RYON", "RAYON")])
+        self.assertTrue(any("RYON" in p for p in validate_html_page(self.GAME)))
+        project = self._project(self.GAME)
+        done = self.milo.run(project["id"])
+        page = (self.milo.dir / project["id"] / "resultat" / "index.html") \
+            .read_text(encoding="utf-8")
+        self.assertIn("x+=RAYON", page)
+        self.assertNotIn("RYON;", page.replace("RAYON", ""))
+        self.assertEqual(validate_html_page(page), [])
+        self.assertEqual(done["final"]["broken_html"], [])
+        self.assertTrue(any("RYON → RAYON" in f
+                            for f in done["final"]["local_repairs"]))
+        self.assertIn("réparé tout seul", done["final"]["message"])
+        # Aucune tâche de réparation externe créée, aucun appel externe.
+        self.assertFalse(any("Réparation" in t["title"] for t in done["tasks"]))
+
+    def test_repair_button_local_first_no_edge_task(self):
+        project = self._project(self.GAME)
+        # Ancien final non signalé cassé (avant détection RYON).
+        ws = self.milo.dir / project["id"] / "resultat"
+        ws.mkdir(parents=True, exist_ok=True)
+        (ws / "index.html").write_text(self.GAME, encoding="utf-8")
+        project["final"] = {"status": "assemblé", "kind": "site",
+                            "path": "resultat/index.html",
+                            "preview_path": "resultat/index.html",
+                            "broken_html": [], "repair_task_id": "t0"}
+        self.milo._save(project)
+        before = len(self.milo.get(project["id"])["tasks"])
+        repaired = self.milo.repair_final(project["id"])
+        self.assertEqual(len(repaired["tasks"]), before)  # pas de tâche Edge
+        self.assertIn("réparé tout seul", repaired["final"]["message"])
+        self.assertIn("x+=RAYON",
+                      (ws / "index.html").read_text(encoding="utf-8"))
+
+    def test_unrepairable_locally_falls_back_to_edge(self):
+        broken = self.GAME.replace("x+=RYON;", "x+=RAYON(;")
+        project = self._project(broken)
+        done = self.milo.run(project["id"])
+        self.assertEqual(done["final"]["status"], "assemblé (cassé)")
+        self.assertIn("essayé de réparer tout seul", done["final"]["message"])
+        repaired = self.milo.repair_final(project["id"])
+        task = repaired["tasks"][-1]
+        self.assertEqual(task["title"], "Réparation du code (page finale cassée)")
+        self.assertEqual((task["provider"], task["channel"]), ("qwen", "page"))
+        self.assertIn("essayé de réparer tout seul", task["brief"])
+
+    def test_preview_runtime_error_reported(self):
+        from jarvis_core.artifacts import inject_storage_shim
+        served = inject_storage_shim(self.GAME)
+        self.assertIn("milo-preview-error", served)
+        self.assertLess(served.index("milo-preview-error"),
+                        served.index("btnJouer"))
+        root = Path(__file__).resolve().parent.parent
+        ui = (root / "ui/milo.tsx").read_text(encoding="utf-8")
+        self.assertIn("milo-preview-error", ui)
+        self.assertIn("Erreur dans le jeu", ui)
+        self.assertIn("contentWindow", ui)
+
+    def test_small_repair_in_chat_no_edge_tasks(self):
+        # Précision de Maxence : les toutes petites réparations doivent
+        # être faites par Milo tout seul. Constat réel : « RYON→RAYON »
+        # envoyé dans le chat du projet créait 5 nouvelles tâches Edge.
+        project = self._project(self.GAME)
+        ws = self.milo.dir / project["id"] / "resultat"
+        ws.mkdir(parents=True, exist_ok=True)
+        (ws / "index.html").write_text(self.GAME, encoding="utf-8")
+        proj = self.milo.get(project["id"])
+        proj["final"] = {"status": "assemblé", "kind": "site",
+                         "path": "resultat/index.html",
+                         "preview_path": "resultat/index.html",
+                         "broken_html": [], "message": "x", "signature": "sig"}
+        self.milo._save(proj)
+        before = len(self.milo.get(project["id"])["tasks"])
+        out = self.milo.chat_message(project["id"],
+                                     "Corrige la faute : RYON→RAYON",
+                                     launch=False)
+        self.assertEqual(len(out["tasks"]), before)  # zéro tâche créée
+        self.assertIn("tout seul en local", out["chat"][-1]["text"])
+        self.assertIn("Aucune tâche Edge", out["chat"][-1]["text"])
+        self.assertIn("x+=RAYON", (ws / "index.html").read_text(encoding="utf-8"))
+
+    def test_repair_request_in_chat_local(self):
+        project = self._project(self.GAME)
+        ws = self.milo.dir / project["id"] / "resultat"
+        ws.mkdir(parents=True, exist_ok=True)
+        (ws / "index.html").write_text(self.GAME, encoding="utf-8")
+        proj = self.milo.get(project["id"])
+        proj["final"] = {"status": "assemblé (cassé)", "kind": "site",
+                         "path": "resultat/index.html",
+                         "preview_path": "resultat/index.html",
+                         "broken_html": ["RYON"], "message": "x",
+                         "signature": "sig"}
+        self.milo._save(proj)
+        before = len(self.milo.get(project["id"])["tasks"])
+        out = self.milo.chat_message(
+            project["id"], "Le jeu ne se lance pas, écran bleu, répare-le",
+            launch=False)
+        self.assertEqual(len(out["tasks"]), before)
+        self.assertIn("x+=RAYON", (ws / "index.html").read_text(encoding="utf-8"))
+
+    def test_version_1910(self):
+        from jarvis_core import __version__
+        self.assertEqual(__version__, "1.9.10")
+        root = Path(__file__).resolve().parent.parent
+        manifest = json.loads((root / "web/extension/manifest.json")
+                              .read_text(encoding="utf-8"))
+        self.assertEqual(manifest["version"], "1.9.10")

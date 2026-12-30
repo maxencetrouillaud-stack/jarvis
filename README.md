@@ -258,6 +258,19 @@ maintenant un stockage en mémoire de remplacement (localStorage,
 sessionStorage, cookies) avant le code du jeu : le bouton Jouer répond, le
 record est gardé le temps de l'aperçu, sans affaiblir l'isolation.
 
+**Milo répare tout seul (1.9.10)** : si la page finale est cassée (ex.
+faute de frappe `RYON` au lieu de `RAYON` dans un jeu, écran bleu), Milo
+essaie d'abord de corriger en local, sans redonner le code aux IA
+externes : détection statique des identifiants non définis proches d'un
+nom défini, correction par règles, puis modèle local Ollama si besoin
+(boucle bornée, re-validation). Il dit ce qu'il a réparé en français
+simple. Seulement si ça ne suffit pas, « Réparer » renvoie le code à
+l'IA code via Edge. Les erreurs JavaScript de l'aperçu sont aussi
+remontées et affichées dans Milo au lieu d'un écran silencieux. Les
+toutes petites réparations demandées dans le chat du projet (ex.
+« RYON→RAYON ») sont aussi faites localement, sans créer de tâches
+pour les IA.
+
 ## Chat, voix et mémoire
 
 - **Choix manuels simplifiés** : dans les listes de modèles, uniquement votre

@@ -54,6 +54,7 @@ function ProjectImage({ pid, file }: { pid: string; file: any }) {
  *  scripts du site (bouton +1 du compteur) seraient bloqués. */
 function SitePanel({ sites, idx, setIdx, onClose }: any) {
   const [reload, setReload] = useState(0);
+  const [previewError, setPreviewError] = useState("");
   const [tab, setTab] = useState("apercu");
   const [width, setWidth] = useState(560);
   const frame = useRef<HTMLDivElement>(null);
@@ -63,6 +64,19 @@ function SitePanel({ sites, idx, setIdx, onClose }: any) {
   // du jeu). Cliquer dans le jeu fait la même chose. Aucun overlay sur
   // l'aperçu, sandbox allow-scripts conservée (aucun accès au jeton).
   const play = () => { setTab("apercu"); setTimeout(() => game.current?.focus(), 50); };
+  // 1.9.10 : l'aperçu sandboxé remonte ses erreurs JavaScript à Milo
+  // (postMessage, source vérifiée = notre iframe) pour les afficher en
+  // français simple au lieu d'un écran bleu silencieux.
+  useEffect(() => {
+    const onMsg = (e: MessageEvent) => {
+      if (e.source !== game.current?.contentWindow) return;
+      if (e.data?.type === "milo-preview-error")
+        setPreviewError(String(e.data.message || "erreur inconnue"));
+    };
+    addEventListener("message", onMsg);
+    return () => removeEventListener("message", onMsg);
+  }, []);
+  useEffect(() => { setPreviewError(""); }, [reload, idx]);
   const site = sites[Math.min(idx, sites.length - 1)];
   if (!site) return null;
   const download = () => {
@@ -101,6 +115,7 @@ function SitePanel({ sites, idx, setIdx, onClose }: any) {
       </div>
       {tab === "apercu" && <div className="muted small" style={{ padding: "4px 10px" }}>
         Clique dans le jeu pour jouer — flèches, espace et touches du jeu marchent directement ici, comme un artefact Claude.
+        {previewError && <div>⚠ Erreur dans le jeu : {previewError} — clique « Réparer » dans le projet, Milo essaiera d'abord de corriger tout seul en local.</div>}
       </div>}
       {tab === "apercu"
         ? <iframe key={reload + site.name} ref={game} tabIndex={0}
@@ -556,7 +571,7 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
               try {
                 setCur(await api("POST", `/api/milo/projects/${cur.id}/repair-final`, {}));
                 loadList();
-                toast("Réparation créée : envoie la tâche « Réparation du code » dans Edge, puis récupère le résultat.");
+                toast("Milo a essayé de réparer tout seul en local ; si une tâche « Réparation du code » est créée, envoie-la dans Edge puis récupère le résultat.");
               } catch (e: any) { toast(e.message, "error"); }
             }}>Réparer</button>}
           {cur.final.path && <p className="muted small">Fichier : {cur.final.path} ·

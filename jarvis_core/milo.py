@@ -467,6 +467,192 @@ def has_incomplete_html(text):
     return False
 
 
+# 1.9.10 : réparation locale d'abord. Demande de Maxence : « Et Milo il
+# veut pas réparer le code tout seul ? Il est obligé de le redonner. Il
+# peut pas le faire tout seul genre. » Cas réel : jeu vélo Qwen, faute
+# RYON au lieu de RAYON -> ReferenceError au démarrage de partie, écran
+# bleu. Milo détecte localement (analyse statique, 0 token), corrige les
+# fautes évidentes par règles, puis demande au modèle local Ollama
+# (gratuit) si besoin, re-valide, et ne renvoie aux IA externes (Edge)
+# que si la réparation locale a échoué.
+_JS_KEYWORDS = set(
+    "break case catch class const continue debugger default delete do else "
+    "export extends false finally for function if import in instanceof new "
+    "null return super switch this throw true try typeof var void while "
+    "with yield let static await async of get set from as".split())
+_JS_GLOBALS = set(
+    "window document console Math JSON Object Array String Number Boolean "
+    "Date Promise Set Map WeakMap WeakSet Symbol Error TypeError RangeError "
+    "ReferenceError SyntaxError RegExp parseInt parseFloat isNaN isFinite "
+    "encodeURIComponent decodeURIComponent encodeURI decodeURI setTimeout "
+    "setInterval clearTimeout clearInterval requestAnimationFrame "
+    "cancelAnimationFrame localStorage sessionStorage navigator location "
+    "history alert confirm prompt fetch URL URLSearchParams Blob FileReader "
+    "Image Audio AudioContext webkitAudioContext canvas performance "
+    "devicePixelRatio innerWidth innerHeight addEventListener "
+    "removeEventListener getComputedStyle CustomEvent Event KeyboardEvent "
+    "MouseEvent PointerEvent HTMLElement Element Node THREE Chart marked "
+    "React ReactDOM Babel mermaid katex undefined NaN Infinity globalThis "
+    "self top parent frames postMessage structuredClone queueMicrotask "
+    "atob btoa TextEncoder TextDecoder Intl Reflect Proxy WeakRef "
+    "ArrayBuffer Uint8Array Uint16Array Uint32Array Int8Array Int16Array "
+    "Int32Array Float32Array Float64Array DataView BigInt".split())
+_JS_TOKEN = re.compile(
+    r"//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\""
+    r"|`(?:\\.|[^`\\])*`|/(?:\\.|[^/\\\n])+/([gimsuy]*)"
+    r"|[A-Za-z_$][\w$]*|\d[\w.]*|\S", re.S)
+
+
+def _js_scripts(page):
+    """Blocs <script> inline d'une page (sans src externe)."""
+    return re.findall(r"<script(?![^>]*\bsrc\s*=)[^>]*>(.*?)</script\s*>",
+                      page or "", re.I | re.S)
+
+
+def _js_defined_names(code):
+    """Noms définis dans un script : const/let/var (dont déstructuration
+    simple), function + paramètres, flèches, catch, class, import."""
+    stripped = re.sub(r"//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\""
+                      r"|`(?:\\.|[^`\\])*`", " ", code, flags=re.S)
+    defined = set()
+    for m in re.finditer(r"\b(?:const|let|var)\s+([^;=]+?)(?=[;\n]|$)", stripped):
+        decl = m.group(1)
+        # Découpe les déclarations multiples au niveau supérieur.
+        depth, part = 0, ""
+        parts = []
+        for ch in decl:
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+            if ch == "," and depth == 0:
+                parts.append(part); part = ""
+            else:
+                part += ch
+        parts.append(part)
+        for part in parts:
+            head = part.split("=")[0].strip()
+            if head.startswith(("{", "[")):
+                for name in re.findall(r"[A-Za-z_$][\w$]*", head):
+                    defined.add(name)
+            else:
+                m2 = re.match(r"([A-Za-z_$][\w$]*)", head)
+                if m2:
+                    defined.add(m2.group(1))
+    for m in re.finditer(r"\bfunction\s*\*?\s*([A-Za-z_$][\w$]*)?\s*\(([^)]*)\)", stripped):
+        if m.group(1):
+            defined.add(m.group(1))
+        for name in re.findall(r"[A-Za-z_$][\w$]*", m.group(2)):
+            defined.add(name)
+    for m in re.finditer(r"\(([^()]*)\)\s*=>", stripped):
+        for name in re.findall(r"[A-Za-z_$][\w$]*", m.group(1)):
+            defined.add(name)
+    for m in re.finditer(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*=>", stripped):
+        defined.add(m.group(1))
+    for m in re.finditer(r"\bcatch\s*\(\s*([A-Za-z_$][\w$]*)", stripped):
+        defined.add(m.group(1))
+    for m in re.finditer(r"\bclass\s+([A-Za-z_$][\w$]*)", stripped):
+        defined.add(m.group(1))
+    for m in re.finditer(r"\bimport\s+([^;]+?)\s+from\b", stripped):
+        for name in re.findall(r"[A-Za-z_$][\w$]*", m.group(1)):
+            if name != "as":
+                defined.add(name)
+    for m in re.finditer(r"\bfor\s*\(\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)", stripped):
+        defined.add(m.group(1))
+    # Affectations globales implicites (x = ...) et propriétés window.x.
+    for m in re.finditer(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*=(?![=>])", stripped):
+        defined.add(m.group(1))
+    for m in re.finditer(r"\bwindow\.([A-Za-z_$][\w$]*)\s*=", stripped):
+        defined.add(m.group(1))
+    return defined
+
+
+def _levenshtein(a, b):
+    if abs(len(a) - len(b)) > 2:
+        return 3
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1,
+                           prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def find_js_typos(page):
+    """Fautes de frappe probables : identifiant utilisé, jamais défini,
+    mais très proche d'un nom défini (RYON vs RAYON). Renvoie une liste
+    de (faute, correction). Volontairement prudent : seuls les cas évidents
+    (distance <= 2, ou casse différente) sont signalés, pour ne jamais
+    « réparer » du code sain."""
+    typos = {}
+    for code in _js_scripts(page):
+        defined = _js_defined_names(code)
+        if not defined:
+            continue
+        stripped = re.sub(r"//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\""
+                          r"|`(?:\\.|[^`\\])*`", " ", code, flags=re.S)
+        for m in re.finditer(r"[A-Za-z_$][\w$]*", stripped):
+            name = m.group(0)
+            if (name in defined or name in _JS_KEYWORDS or name in _JS_GLOBALS
+                    or len(name) < 3 or name in typos):
+                continue
+            before = stripped[:m.start()].rstrip()
+            after = stripped[m.end():].lstrip()
+            if before.endswith("."):          # propriété : obj.RYON
+                continue
+            if after.startswith(":") and not after.startswith("::"):
+                continue                      # clé d'objet { RYON: 1 }
+            if before.endswith(("function", "class", "const", "let", "var")):
+                continue
+            best, best_d = None, 3
+            for cand in defined:
+                if cand.lower() == name.lower() and cand != name:
+                    best, best_d = cand, 0
+                    break
+                d = _levenshtein(name, cand)
+                if d < best_d:
+                    best, best_d = cand, d
+            if best and best_d <= 2:
+                typos[name] = best
+    return sorted(typos.items())
+
+
+def _replace_js_identifier(page, old, new):
+    """Remplace un identifiant dans les scripts inline seulement, hors
+    chaînes/commentaires et hors propriétés (obj.old inchangé)."""
+    def fix_code(code):
+        out, last = [], 0
+        for m in _JS_TOKEN.finditer(code):
+            tok = m.group(0)
+            if tok == old:
+                before = code[:m.start()].rstrip()
+                if not before.endswith("."):
+                    out.append(code[last:m.start()]); out.append(new)
+                    last = m.end()
+        out.append(code[last:])
+        return "".join(out)
+    return re.sub(r"(<script(?![^>]*\bsrc\s*=)[^>]*>)(.*?)(</script\s*>)",
+                  lambda m: m.group(1) + fix_code(m.group(2)) + m.group(3),
+                  page or "", flags=re.I | re.S)
+
+
+def repair_html_by_rules(page):
+    """Réparation locale par règles (0 token) : fautes de frappe
+    d'identifiant évidentes. Boucle bornée à 2 passes. Renvoie
+    (page, corrections en français simple)."""
+    fixes = []
+    for _ in range(2):
+        typos = find_js_typos(page)
+        if not typos:
+            break
+        for old, new in typos:
+            page = _replace_js_identifier(page, old, new)
+            fixes.append(f"faute de frappe {old} → {new}")
+    return page, fixes
+
+
 def validate_html_page(page):
     """Contrôle local d'une page finale : liste de problèmes en français
     simple (vide = page saine). Bug réel : « le jeu ne se lance pas » avec
@@ -498,6 +684,9 @@ def validate_html_page(page):
                 problems.append(f"JavaScript cassé : {label} déséquilibrées "
                                 f"({stripped.count(a)} ouvrantes, {stripped.count(b)} fermantes)")
                 break
+    for old_name, new_name in find_js_typos(page):
+        problems.append(f"JavaScript cassé : {old_name} n'existe pas "
+                        f"(faute de frappe ? {new_name} existe)")
     return problems
 
 
@@ -1086,27 +1275,121 @@ class Milo:
         self._save(project)
         return project
 
+    def _local_repair(self, page, problems, complete=None):
+        """Réparation locale d'abord (1.9.10, demande de Maxence : Milo
+        répare tout seul, sans redonner le code aux IA externes).
+        1) règles (fautes de frappe évidentes, 0 token) ;
+        2) modèle local Ollama seulement (gratuit, jamais Claude/GPT/
+           Gemini/Qwen externes, pause respectée), boucle bornée à
+           2 tentatives au total, re-validation après chaque essai.
+        Renvoie (page, corrections, problèmes restants)."""
+        fixes = []
+        page, rule_fixes = repair_html_by_rules(page)
+        fixes += rule_fixes
+        problems = validate_html_page(page)
+        attempts = 1 if rule_fixes else 0
+        while problems and attempts < 2:
+            attempts += 1
+            model = ""
+            try:
+                for ref in self.brain.available():
+                    if ref.startswith("ollama:"):
+                        model = ref
+                        break
+            except Exception:
+                model = ""
+            if not model:
+                break
+            prompt = ("Corrige ce code HTML pour qu'il se lance dans l'aperçu. "
+                      "Erreurs détectées par Milo : " + "; ".join(problems)
+                      + ". Réponds uniquement par la page HTML complète corrigée "
+                        "(<!DOCTYPE html>…</html>), CSS et JavaScript intégrés, "
+                        "aucune ressource réseau hors cdnjs/jsDelivr/unpkg.\n\n"
+                        f"Code à corriger :\n{page}")
+            try:
+                if complete is not None:
+                    out = complete(model, "Tu corriges du code HTML/JS cassé.",
+                                   [{"role": "user", "content": prompt}],
+                                   max_tokens=8000)
+                else:
+                    out = self.brain.complete(
+                        model, "Tu corriges du code HTML/JS cassé.",
+                        [{"role": "user", "content": prompt}],
+                        max_tokens=8000, temperature=0.2)
+                text = out[0] if isinstance(out, tuple) else out
+            except Exception:
+                break
+            docs = extract_html_documents(text or "")
+            if not docs:
+                break
+            candidate_problems = validate_html_page(docs[0])
+            if len(candidate_problems) >= len(problems):
+                break  # pas mieux : on garde la version d'origine
+            page, problems = docs[0], candidate_problems
+            fixes.append(f"correction par le modèle local ({model.split(':', 1)[1]})")
+        return page, fixes, problems
+
     def repair_final(self, pid):
-        """« Réparer » : la page finale est cassée (validate_html_page),
-        on renvoie le code à l'IA code (même IA, même canal Edge/API)
-        dans une nouvelle tâche de correction, au lieu d'un aperçu blanc
-        silencieux. L'ancien résultat reste consultable."""
+        """« Réparer » (1.9.10) : Milo répare d'abord TOUT SEUL en local
+        (règles + modèle local Ollama, 0 token externe), comme demandé
+        par Maxence. Seulement si la réparation locale échoue, on renvoie
+        le code à l'IA code (même IA, même canal Edge/API) dans une
+        nouvelle tâche de correction. L'ancien résultat reste consultable."""
         project = self.get(pid)
         if not project:
             raise ValueError("Projet Milo introuvable.")
-        final = project.get("final") or {}
-        broken = final.get("broken_html") or []
+        final = dict(project.get("final") or {})
         base = next((t for t in project["tasks"]
                      if t["id"] == final.get("repair_task_id")), None)
-        if not broken or not base:
+        if base is None:
+            cands = self._html_candidates(project)
+            base = cands[0][1] if cands else None
+        # Re-validation avec les contrôles actuels (un ancien final peut
+        # ne pas signaler une faute type RYON détectée depuis).
+        ws = self._workspace(pid)
+        final_file = ws / "resultat" / "index.html"
+        page = ""
+        if final_file.is_file():
+            page = final_file.read_text(encoding="utf-8", errors="replace")
+        if not page and base is not None:
+            docs0 = extract_html_documents(base.get("result") or "")
+            page = docs0[0] if docs0 else ""
+        broken = validate_html_page(page) if page else (final.get("broken_html") or [])
+        if not broken:
             raise ValueError("Rien à réparer : la page finale n'est pas signalée cassée.")
+        if page:
+            fixed, fixes, remaining = self._local_repair(page, broken)
+            if fixes and not remaining:
+                final_file.parent.mkdir(parents=True, exist_ok=True)
+                final_file.write_text(fixed, encoding="utf-8")
+                final.update({
+                    "status": "assemblé", "broken_html": [],
+                    "local_repairs": fixes, "repair_task_id": "",
+                    "message": ("Milo a réparé tout seul, en local, sans "
+                                "redonner le code aux IA : "
+                                + ", ".join(fixes)
+                                + ". Le résultat final est mis à jour à "
+                                  "droite, relance l'aperçu pour jouer.")})
+                project["final"] = final
+                self._save(project)
+                return project
+            if fixes:
+                # Mieux mais pas parfait : on garde la version améliorée.
+                final_file.parent.mkdir(parents=True, exist_ok=True)
+                final_file.write_text(fixed, encoding="utf-8")
+                page, broken = fixed, remaining
+                final["local_repairs"] = fixes
+        if not base:
+            raise ValueError("Milo a essayé de réparer tout seul, ça n'a pas "
+                             "suffi, et aucune tâche code à relancer.")
         docs = extract_html_documents(base.get("result") or "")
-        code = docs[0] if docs else (base.get("result") or "")
+        code = page or (docs[0] if docs else (base.get("result") or ""))
         task = dict(base)
         task.update({
             "id": f"repair-{uuid.uuid4().hex[:6]}", "type": "code",
             "title": "Réparation du code (page finale cassée)",
-            "brief": ("Corrige ce code HTML pour qu'il se lance dans l'aperçu : "
+            "brief": ("Milo a essayé de réparer tout seul en local, ça n'a pas suffi. "
+                      "Corrige ce code HTML pour qu'il se lance dans l'aperçu : "
                       + "; ".join(broken)
                       + ". Réponds uniquement par la page HTML complète corrigée "
                         "(<!DOCTYPE html>…</html>), CSS et JavaScript intégrés, "
@@ -2256,6 +2539,7 @@ class Milo:
                 candidates = [(1, done[0], doc)]
         broken = []
         repair_task_id = ""
+        local_repairs = []
         if candidates:
             _, base_task, page = candidates[0]
             # Le site final = le HTML complet de la tâche code, SEUL et
@@ -2276,6 +2560,11 @@ class Milo:
                     lines += [f"![{img['name']}]({img['path']})", ""]
                 (out / "morceaux.md").write_text("\n".join(lines), encoding="utf-8")
             broken = validate_html_page(page)
+            if broken:
+                # 1.9.10 : Milo répare d'abord tout seul en local
+                # (règles + Ollama), sans redonner le code aux IA.
+                page, local_repairs, broken = self._local_repair(
+                    page, broken, complete)
             if broken:
                 repair_task_id = base_task["id"]
             (out / "index.html").write_text(page, encoding="utf-8")
@@ -2317,8 +2606,11 @@ class Milo:
                f"{', '.join(incomplete_html)}. Le site assemblé peut être "
                "cassé ou pas jouable : relance cette tâche ou demande à "
                "l'IA le code complet.\n" if incomplete_html else "")
+            + (f"\nMilo a réparé tout seul, en local : "
+               f"{', '.join(local_repairs)}.\n" if local_repairs else "")
             + (f"\nAttention, page finale cassée : {'; '.join(broken)}. "
-               "Clique « Réparer » dans Milo pour renvoyer le code à "
+               "Milo a essayé de réparer tout seul, ça n'a pas suffi : "
+               "clique « Réparer » dans Milo pour renvoyer le code à "
                "l'IA code pour correction.\n" if broken else ""),
             encoding="utf-8")
         status = ("assemblé (cassé)" if broken
@@ -2332,7 +2624,11 @@ class Milo:
                       "ou pas jouable, ce n'est pas un site final complet. "
                       "Relance cette tâche pour récupérer le code entier."
                       if incomplete_html else "")
+                   + (f" Milo a réparé tout seul, en local, sans redonner "
+                      f"le code aux IA : {', '.join(local_repairs)}."
+                      if local_repairs else "")
                    + (f" Attention, la page finale est cassée : {'; '.join(broken)}. "
+                      "Milo a essayé de réparer tout seul, ça n'a pas suffi. "
                       "Clique « Réparer » ci-dessous : Milo renverra le code "
                       "à l'IA code pour correction, au lieu d'un aperçu blanc."
                       if broken else ""))
@@ -2341,6 +2637,7 @@ class Milo:
                 "sources": sources, "assembled_by": assembled_by, "cost_usd": 0.0,
                 "missing": missing, "incomplete_html": incomplete_html,
                 "broken_html": broken, "repair_task_id": repair_task_id,
+                "local_repairs": local_repairs,
                 "assembled_at": time.time()}
 
     def _assemble(self, project, complete=None):
@@ -2916,6 +3213,108 @@ class Milo:
                 self._running.discard(pid)
 
     # -------------------------------------------------- chat du projet (comme Claude)
+    _SMALL_REPAIR_WORDS = re.compile(
+        r"répar|repar|corrig|faute|bug|erreur|cassé|casse|marche pas|"
+        r"ne se lance|écran bleu|ecran bleu|remplace|renomme|petite?\s+"
+        r"(réparation|reparation|modification|correction)", re.I)
+    _RENAME_PATTERNS = (
+        re.compile(r"\b([A-Za-z_$][\w$]*)\s*(?:→|->|=>)\s*([A-Za-z_$][\w$]*)\b"),
+        re.compile(r"\bremplace[rz]?\s+([A-Za-z_$][\w$]*)\s+par\s+([A-Za-z_$][\w$]*)\b", re.I),
+        re.compile(r"\brenomme[rz]?\s+([A-Za-z_$][\w$]*)\s+en\s+([A-Za-z_$][\w$]*)\b", re.I),
+        re.compile(r"\bcorrige[rz]?\s+([A-Za-z_$][\w$]*)\s+en\s+([A-Za-z_$][\w$]*)\b", re.I),
+    )
+
+    def _small_local_chat_repair(self, project, text):
+        """Petite réparation demandée dans le chat du projet (1.9.10,
+        précision de Maxence : « les toutes petites réparations, ils
+        puissent les faire tout seuls »). Constat réel : envoyer
+        « RYON→RAYON » via le chat distant créait 5 nouvelles tâches
+        Edge. Ici : renommage explicite, réparation d'une page cassée
+        ou petite modification précise = traité en local (règles puis
+        Ollama), AUCUNE tâche créée. Renvoie True si traité."""
+        ws = self._workspace(project["id"])
+        final_file = ws / "resultat" / "index.html"
+        if not final_file.is_file():
+            return False
+        page = final_file.read_text(encoding="utf-8", errors="replace")
+        if "</html" not in page.lower():
+            return False
+        problems = validate_html_page(page)
+        fixes, fixed = [], page
+        renames = []
+        for pattern in self._RENAME_PATTERNS:
+            renames += pattern.findall(text)
+        for old, new in renames:
+            if old != new and re.search(rf"\b{re.escape(old)}\b", fixed):
+                fixed = _replace_js_identifier(fixed, old, new)
+                fixes.append(f"renommage {old} → {new}")
+        if fixes:
+            remaining = validate_html_page(fixed)
+            if len(remaining) > len(problems):
+                return False
+            if remaining:
+                fixed, more, remaining = self._local_repair(fixed, remaining)
+                fixes += more
+            if remaining:
+                return False
+        elif problems and self._SMALL_REPAIR_WORDS.search(text):
+            fixed, fixes, remaining = self._local_repair(page, problems)
+            if not fixes or remaining:
+                return False
+        elif len(text) <= 400 and self._SMALL_REPAIR_WORDS.search(text):
+            # Petite modification précise : modèle local seulement,
+            # acceptée uniquement si la page reste valide.
+            model = ""
+            try:
+                model = next((r for r in self.brain.available()
+                              if r.startswith("ollama:")), "")
+            except Exception:
+                model = ""
+            if not model:
+                return False
+            try:
+                out = self.brain.complete(
+                    model, "Tu fais de toutes petites modifications de code HTML/JS.",
+                    [{"role": "user", "content":
+                      f"Applique uniquement cette petite modification : {text}\n"
+                      "Réponds uniquement par la page HTML complète modifiée "
+                      "(<!DOCTYPE html>…</html>), sans rien changer d'autre.\n\n"
+                      f"Code actuel :\n{page}"}],
+                    max_tokens=8000, temperature=0.2)
+                reply = out[0] if isinstance(out, tuple) else out
+            except Exception:
+                return False
+            docs = extract_html_documents(reply or "")
+            if not docs or docs[0] == page or len(docs[0]) < len(page) // 2:
+                return False
+            if validate_html_page(docs[0]):
+                return False
+            fixed, fixes = docs[0], [f"petite modification par le modèle local "
+                                     f"({model.split(':', 1)[1]})"]
+        else:
+            return False
+        final_file.write_text(fixed, encoding="utf-8")
+        final = dict(project.get("final") or {})
+        final.update({
+            "status": "assemblé", "kind": "site",
+            "path": "resultat/index.html",
+            "preview_path": "resultat/index.html",
+            "broken_html": [], "repair_task_id": "",
+            "local_repairs": list(final.get("local_repairs") or []) + fixes,
+            "message": ("Milo a fait cette petite réparation tout seul, "
+                        "en local, sans créer de tâches pour les IA : "
+                        + ", ".join(fixes)
+                        + ". Le résultat final est mis à jour à droite.")})
+        project["final"] = final
+        project.setdefault("chat", []).append(
+            {"role": "assistant", "at": time.time(), "text":
+             "Fait tout seul en local, sans redonner le code aux IA : "
+             + ", ".join(fixes)
+             + ". Aucune tâche Edge créée. Le résultat final est mis à "
+               "jour à droite, relance l'aperçu pour vérifier."})
+        self._save(project)
+        return True
+
     def chat_message(self, pid, text, launch=True):
         """Message dans le chat du projet : Milo planifie la modification,
         répartit les tâches selon les points forts, exécute, réassemble.
@@ -2929,6 +3328,10 @@ class Milo:
                 raise ValueError("Projet Milo introuvable.")
             project.setdefault("chat", []).append(
                 {"role": "user", "at": time.time(), "text": text[:4000]})
+            # 1.9.10 : toute petite réparation précise = Milo la fait
+            # tout seul en local, sans redécouper en tâches IA/Edge.
+            if self._small_local_chat_repair(project, text):
+                return self.get(pid)
             final = (project.get("final") or {}).get("message") or ""
             idea = (f"Modifier le projet existant « {project.get('title') or project['idea'][:200]} ». "
                     f"Modification demandée : {text[:1500]}. "

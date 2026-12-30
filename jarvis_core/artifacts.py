@@ -53,6 +53,23 @@ CSP = ("default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' " + " ".joi
 # l'aperçu et disparaissent avec lui.
 STORAGE_SHIM_JS = r"""
 (function(){
+  // 1.9.10 : erreurs d'exécution de l'aperçu remontées à Milo (affichage
+  // seulement, aucun accès en retour : postMessage vers le parent, la
+  // sandbox reste à origine opaque).
+  try {
+    var report = function(msg){
+      try { parent.postMessage({type: 'milo-preview-error',
+        message: String(msg || 'erreur inconnue').slice(0, 300)}, '*'); }
+      catch (e) {}
+    };
+    addEventListener('error', function(e){
+      report((e && e.message) || (e && e.error && e.error.message) || 'erreur JavaScript');
+    });
+    addEventListener('unhandledrejection', function(e){
+      var r = e && e.reason;
+      report('promesse rejetée : ' + ((r && r.message) || r || 'inconnue'));
+    });
+  } catch (e) {}
   function memStorage(){
     var data = Object.create(null);
     var api = {
