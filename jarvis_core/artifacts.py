@@ -41,6 +41,102 @@ CSP = ("default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' " + " ".joi
        "font-src data: https://fonts.gstatic.com " + " ".join(CDNS) + "; img-src data: blob:; media-src data: blob:; "
        "connect-src 'none'; frame-src 'none'; worker-src blob:; form-action 'none'; base-uri 'none'")
 
+# 1.9.9 : l'aperçu est une iframe sandbox="allow-scripts" à origine opaque.
+# Beaucoup de jeux/apps générés font localStorage.getItem(...) dès le
+# démarrage, AVANT d'enregistrer leurs handlers de clic : en origine opaque,
+# cet accès lève SecurityError, tout le script meurt, l'écran de titre
+# s'affiche mais aucun bouton ne répond (test vélo : « PARTIR AU COUCHANT »
+# sans effet). On injecte donc, avant tout script du jeu, un stockage en
+# mémoire de remplacement quand l'accès natif lève une erreur. La sandbox
+# n'est pas affaiblie : pas de allow-same-origin, aucun accès au jeton ni à
+# la session de Milo, CSP inchangée ; les données vivent le temps de
+# l'aperçu et disparaissent avec lui.
+STORAGE_SHIM_JS = r"""
+(function(){
+  function memStorage(){
+    var data = Object.create(null);
+    var api = {
+      getItem: function(k){ k = String(k); return Object.prototype.hasOwnProperty.call(data, k) ? data[k] : null; },
+      setItem: function(k, v){ data[String(k)] = String(v); },
+      removeItem: function(k){ delete data[String(k)]; },
+      clear: function(){ data = Object.create(null); },
+      key: function(i){ var ks = Object.keys(data); return (i >= 0 && i < ks.length) ? ks[i] : null; }
+    };
+    Object.defineProperty(api, 'length', { get: function(){ return Object.keys(data).length; } });
+    if (typeof Proxy === 'function'){
+      return new Proxy(api, {
+        get: function(t, prop){
+          if (prop in t) return t[prop];
+          if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(data, prop)) return data[prop];
+          return undefined;
+        },
+        set: function(t, prop, v){
+          if (prop in t) return false;
+          data[String(prop)] = String(v); return true;
+        },
+        deleteProperty: function(t, prop){ delete data[String(prop)]; return true; },
+        has: function(t, prop){ return (prop in t) || Object.prototype.hasOwnProperty.call(data, prop); }
+      });
+    }
+    return api;
+  }
+  function nativeWorks(name){
+    try {
+      var st = window[name];
+      if (!st) return false;
+      var probe = '__milo_probe__';
+      st.setItem(probe, '1'); st.removeItem(probe);
+      return true;
+    } catch (e) { return false; }
+  }
+  ['localStorage', 'sessionStorage'].forEach(function(name){
+    if (nativeWorks(name)) return;
+    try {
+      Object.defineProperty(window, name, { value: memStorage(), configurable: true, writable: true });
+    } catch (e) { /* rien à faire : le jeu verra l'erreur d'origine */ }
+  });
+  // document.cookie lève aussi en origine opaque : jar en mémoire, lecture
+  // et écriture silencieuses, aucun cookie réel n'est posé.
+  try { void document.cookie; } catch (e) {
+    var jar = Object.create(null);
+    try {
+      Object.defineProperty(document, 'cookie', {
+        configurable: true,
+        get: function(){
+          return Object.keys(jar).map(function(k){ return k + '=' + jar[k]; }).join('; ');
+        },
+        set: function(v){
+          var pair = String(v).split(';')[0];
+          var eq = pair.indexOf('=');
+          if (eq < 0) return;
+          var k = pair.slice(0, eq).trim(), val = pair.slice(eq + 1).trim();
+          if (/max-age=0/i.test(String(v)) || /expires=Thu, 01 Jan 1970/i.test(String(v))) delete jar[k];
+          else jar[k] = val;
+        }
+      });
+    } catch (e2) { /* idem */ }
+  }
+})();
+"""
+
+STORAGE_SHIM_MARKER = "data-milo-storage-shim"
+
+
+def inject_storage_shim(doc):
+    """Insère le shim de stockage AVANT tout script du document servi dans
+    l'aperçu sandboxé (juste après <head>, sinon <html>, sinon en tête)."""
+    if STORAGE_SHIM_MARKER in doc:
+        return doc
+    tag = f'<script {STORAGE_SHIM_MARKER}="1">{STORAGE_SHIM_JS}</script>'
+    m = re.search(r"<head[^>]*>", doc, re.I) or re.search(r"<html[^>]*>", doc, re.I)
+    if m:
+        return doc[:m.end()] + tag + doc[m.end():]
+    m = re.match(r"\s*<!doctype[^>]*>", doc, re.I)
+    if m:
+        return doc[:m.end()] + tag + doc[m.end():]
+    return tag + doc
+
+
 CREATE_PROMPT = """Tu es le développeur de Milo. Tu crées un ARTEFACT : une création interactive autonome, affichée dans
 un cadre isolé SANS accès réseau.
 

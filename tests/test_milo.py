@@ -1701,7 +1701,7 @@ class MiloSecondAccount196Test(unittest.TestCase):
         self.assertNotIn(".click()", content)  # jamais d'envoi automatique
         manifest = json.loads((root / "web/extension/manifest.json")
                               .read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "1.9.8")
+        self.assertEqual(manifest["version"], "1.9.9")
         self.assertNotIn("cookies", manifest["permissions"])
 
 
@@ -1807,7 +1807,7 @@ class MiloMobile197Test(unittest.TestCase):
         self.assertIn("Milo mobile", readme)
         self.assertIn("/milo/mobile/", readme)
         from jarvis_core import __version__
-        self.assertEqual(__version__, "1.9.8")
+        self.assertEqual(__version__, "1.9.9")
 
 
 class MiloEdgeLongResult198Test(unittest.TestCase):
@@ -1922,11 +1922,11 @@ class MiloEdgeLongResult198Test(unittest.TestCase):
 
     def test_version_198(self):
         from jarvis_core import __version__
-        self.assertEqual(__version__, "1.9.8")
+        self.assertEqual(__version__, "1.9.9")
         manifest = json.loads((Path(__file__).resolve().parent.parent
                                / "web/extension/manifest.json")
                               .read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "1.9.8")
+        self.assertEqual(manifest["version"], "1.9.9")
 
 
 class MiloPausedProvider198Test(unittest.TestCase):
@@ -2061,3 +2061,79 @@ class MiloFinalGame198Test(unittest.TestCase):
         ui = (root / "ui/milo.tsx").read_text(encoding="utf-8")
         self.assertIn("repair-final", ui)
         self.assertIn(">Réparer</button>", ui)
+
+
+class MiloStorageShim199Test(unittest.TestCase):
+    """1.9.9 : jeu qui fait localStorage.getItem au démarrage (test vélo,
+    ordre 8ac5575438f6). Aperçu sandbox origine opaque : l'accès natif lève
+    SecurityError avant l'enregistrement des handlers, le bouton Jouer ne
+    répond pas. Le document servi doit contenir le shim mémoire AVANT tout
+    script du jeu, sandbox inchangée."""
+
+    GAME = """<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">
+<title>Vélo au Soleil Couchant</title></head><body>
+<button id="btnJouer">PARTIR AU COUCHANT</button>
+<script>
+var record = localStorage.getItem("veloCouchantRecord");
+sessionStorage.setItem("vu", "1");
+document.cookie = "parties=1";
+document.getElementById("btnJouer").addEventListener("click", function(){
+  localStorage.setItem("veloCouchantRecord", "42");
+});
+</script></body></html>"""
+
+    def test_shim_injected_before_game_script(self):
+        from jarvis_core.artifacts import inject_storage_shim, STORAGE_SHIM_MARKER
+        served = inject_storage_shim(self.GAME)
+        self.assertIn(STORAGE_SHIM_MARKER, served)
+        self.assertLess(served.index(STORAGE_SHIM_MARKER),
+                        served.index("veloCouchantRecord"))
+        self.assertLess(served.index(STORAGE_SHIM_MARKER),
+                        served.index("btnJouer\").addEventListener"))
+        for api in ("getItem", "setItem", "removeItem", "clear", "key",
+                    "length", "sessionStorage", "document, 'cookie'"):
+            self.assertIn(api, served)
+        # Pas de double injection, fragment sans <head> géré.
+        self.assertEqual(inject_storage_shim(served), served)
+        frag = inject_storage_shim("<script>localStorage.getItem('x')</script>")
+        self.assertLess(frag.index(STORAGE_SHIM_MARKER),
+                        frag.index("localStorage.getItem"))
+
+    def test_sandbox_route_serves_shim_sandbox_unchanged(self):
+        from jarvis_core.server import App, serve
+        tmp = tempfile.TemporaryDirectory()
+        app = App(Path(tmp.name), {})
+        try:
+            project = app.milo.create("Un jeu de vélo")
+            project["tasks"][0]["result"] = f"```html\n{self.GAME}\n```"
+            project["tasks"][0]["status"] = "terminée"
+            app.milo._save(project)
+            httpd = serve(app, 0)
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{httpd.server_address[1]}"
+            op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            req = urllib.request.Request(
+                base + f"/api/milo/projects/{project['id']}",
+                headers={"X-Milo-Token": app.token})
+            with op.open(req, timeout=20) as r:
+                url = json.loads(r.read())["html_previews"][0]["url"]
+            with op.open(base + url, timeout=20) as r:
+                csp, body = r.headers["Content-Security-Policy"], r.read().decode()
+            self.assertIn("sandbox allow-scripts", csp)
+            self.assertNotIn("allow-same-origin", csp)
+            self.assertIn("connect-src 'none'", csp)
+            self.assertLess(body.index("data-milo-storage-shim"),
+                            body.index("veloCouchantRecord"))
+            httpd.shutdown()
+            httpd.server_close()
+        finally:
+            app.close()
+            tmp.cleanup()
+
+    def test_version_199(self):
+        from jarvis_core import __version__
+        self.assertEqual(__version__, "1.9.9")
+        root = Path(__file__).resolve().parent.parent
+        manifest = json.loads((root / "web/extension/manifest.json")
+                              .read_text(encoding="utf-8"))
+        self.assertEqual(manifest["version"], "1.9.9")
