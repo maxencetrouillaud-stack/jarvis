@@ -1,7 +1,7 @@
 {
  "app": "jarvis",
- "version": "1.9.9",
- "notes": "Milo 1.9.9 : bouton du jeu réparé (localStorage en mémoire dans l'aperçu)",
+ "version": "1.9.10",
+ "notes": "Milo 1.9.10 : Milo répare tout seul en local (petites réparations sans tâches Edge)",
  "published": "2026-12-30",
  "files": {
   "Installer Jarvis.bat": {
@@ -13,8 +13,8 @@
    "size": 426
   },
   "README.md": {
-   "sha256": "ff458b5f3406fbbced6de0af385eb434238402dfe8c4c44da1b614f55073c8f8",
-   "size": 21423
+   "sha256": "edd5c2dbebf4277c64302f1a4eecec5396351dc28979449804fb2a3d7f7ef18d",
+   "size": 22222
   },
   "install.ps1": {
    "sha256": "0b6372d629e8c0604269d3b0a7d7fd02fc5d3aef45e1660dfda4ba82ed5a29cc",
@@ -29,16 +29,16 @@
    "size": 27304
   },
   "jarvis_core/__init__.py": {
-   "sha256": "d6b4541113fd42c833c3163c60e6c4695b51b56a41d1fcc52c50d6865886ca69",
-   "size": 102
+   "sha256": "1043c676bd872148b1f63d7711f9b706780e17618780f92aec74895eeae06192",
+   "size": 103
   },
   "jarvis_core/__main__.py": {
    "sha256": "58086bf9347e49483353c95169c4d3ef49fdd6c0598313f2eb27dff99c9ebb71",
    "size": 55
   },
   "jarvis_core/artifacts.py": {
-   "sha256": "b2306c31cde3d22c3551d7539663ec937c425fd768264a66b25a39efa142d175",
-   "size": 39760
+   "sha256": "e3e39de91311e95cfaf94e2a2caa4561f1fed6b8711d2e8ec4030ec04899d3e4",
+   "size": 40480
   },
   "jarvis_core/backup.py": {
    "sha256": "2721a32f6ff5351b4c3e174bc5b122a486f4d39f12a9ac0fd19f6952745b7566",
@@ -81,8 +81,8 @@
    "size": 35615
   },
   "jarvis_core/milo.py": {
-   "sha256": "f121c52d81c376ff5bcbbc950d55b286cac431c73d13986f7db02a289b2cce2b",
-   "size": 178786
+   "sha256": "cfbcf235ccf4a203eb84b804c5fa122c7d301f416e6c78f71ab6bb70e717d32a",
+   "size": 198580
   },
   "jarvis_core/milo_api.py": {
    "sha256": "c7d6f0902ef12e7aeb03e38915ed6b9b9db36768b448e7674004db70ea626586",
@@ -117,8 +117,8 @@
    "size": 24887
   },
   "package.json": {
-   "sha256": "1792ff3ec1314860fa89767255a9a3369b161be38ab9262389ba9099ae8d1bab",
-   "size": 633
+   "sha256": "c0d52a4e721d038537d4df68b79b2d97ba31127e4a0aa11d3e1b2ef9f836fbd8",
+   "size": 634
   },
   "run.py": {
    "sha256": "a572e7a0b02ea50f891a1eb7d3d547096b2031b968b2ae64bcc41589f5b8e570",
@@ -145,8 +145,8 @@
    "size": 30547
   },
   "tests/test_milo.py": {
-   "sha256": "753b5cfdd81783797c0a295a4ec88eda44f23a32cd7e089fdd39a53aaf0beca8",
-   "size": 114140
+   "sha256": "800503d1f949fad28a91e8d4635d9c9e810d35864851386e3e20a7271bf1aa23",
+   "size": 121634
   },
   "tests/test_studio.py": {
    "sha256": "0e040dbab04b015ccce849468519c1696482354405f2a82aaa7c1247ae61eddc",
@@ -185,8 +185,8 @@
    "size": 14447
   },
   "ui/milo.tsx": {
-   "sha256": "812eb78d890df46a9feb547deb489cc6fb7e767ed3c5e0fd1fad8f50d6515710",
-   "size": 37561
+   "sha256": "c8b47af6fde9c8accfb06b098376ae57cc333323bb9fdf8201215a455a82a37e",
+   "size": 38454
   },
   "ui/panels.tsx": {
    "sha256": "f243629dcaa8043302390272c9032189908b54a1895ed82fb94d7d2e42a88fd5",
@@ -213,8 +213,8 @@
    "size": 46561
   },
   "web/app.js": {
-   "sha256": "24cafdce8a7d5ee89a24966ec1757609d9cb81792c0522629fe582063386c7a6",
-   "size": 457775
+   "sha256": "c4d110374039b96a12cc85b64b24e697853e6066436d856e62aab345d8c154c2",
+   "size": 458297
   },
   "web/extension/background.js": {
    "sha256": "17996f59673b70049d5fde08f095487f1ba35e9b409a995bc6aa4694e563ff20",
@@ -225,8 +225,8 @@
    "size": 8329
   },
   "web/extension/manifest.json": {
-   "sha256": "48e8532e519d71968aaeb3f8bd18d9e2a94eb07f48667bf90294a917256d0dc8",
-   "size": 1236
+   "sha256": "e9755824ffab7e27d12e9038c6e5ab950f339aae406c3d20495f7d7a042cb3c2",
+   "size": 1237
   },
   "web/extension/popup.html": {
    "sha256": "79723388ed20bfb9f60b7415afd2a3ba71721ab874256a5f7974d7326784325a",
@@ -257,9 +257,9 @@
    "size": 368
   },
   "web/mobile/sw.js": {
-   "sha256": "2d9b31d352eb06f865508b3c2ed3e5d002a7f65e87c28a96fc849fc75545c166",
-   "size": 991
+   "sha256": "088cac2da1ee779e396e62b9ffe170e17ed1be7da2ac548abc6a6f94545e8cce",
+   "size": 992
   }
  },
- "ref": "f166fdff784de6a9ac2158be4ca65e767c087c36"
+ "ref": "266ee236250fccd38bb39fda87cdeb39c4715ee5"
 }
