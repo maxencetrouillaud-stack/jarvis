@@ -251,6 +251,13 @@ externes autorisés seulement depuis cdnjs/jsDelivr/unpkg) : si elle est
 cassée, il le dit clairement et propose « Réparer », qui renvoie le
 code à l'IA code pour correction, au lieu d'un aperçu blanc.
 
+**Bouton du jeu sans effet (1.9.9)** : beaucoup de jeux générés lisent
+`localStorage` dès le démarrage ; dans l'aperçu isolé de Milo, cet accès
+était refusé et tout le script s'arrêtait avant les boutons. Milo injecte
+maintenant un stockage en mémoire de remplacement (localStorage,
+sessionStorage, cookies) avant le code du jeu : le bouton Jouer répond, le
+record est gardé le temps de l'aperçu, sans affaiblir l'isolation.
+
 ## Chat, voix et mémoire
 
 - **Choix manuels simplifiés** : dans les listes de modèles, uniquement votre

@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import __version__, launcher, memory as mem, milo_api, studio_api
 from .milo import Milo, serve_remote
-from .artifacts import Artifacts, CSP as ARTIFACT_CSP
+from .artifacts import Artifacts, CSP as ARTIFACT_CSP, inject_storage_shim
 from .browser import Browser
 from .webfetch import WebError, fetch as fetch_url
 from .images import ImageService, sniff
@@ -364,7 +364,10 @@ def make_handler(app: App):
             return self._sandbox_doc(doc)
 
         def _sandbox_doc(self, doc):
-            body = doc.encode("utf-8")
+            # 1.9.9 : shim localStorage/sessionStorage/cookie en mémoire,
+            # injecté avant tout script du jeu (origine opaque : l'accès
+            # natif lève SecurityError et tuait le script au démarrage).
+            body = inject_storage_shim(doc).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
