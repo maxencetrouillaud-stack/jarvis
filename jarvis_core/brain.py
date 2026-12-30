@@ -22,6 +22,35 @@ ROUTES = {
     "general": "Général",
 }
 
+# Mode gratuit étanche pour le chat et la mémoire : seuls le local Ollama
+# (gratuit, sur le PC) et Gemini Helium (palier gratuit) peuvent répondre,
+# planifier, vérifier ou extraire des souvenirs. Un ancien réglage masqué
+# (modèle par défaut, modèle utilitaire, embeddings, sélecteur élargi…)
+# ne doit jamais rouvrir la porte à Claude ni à un autre modèle payant.
+FREE_CHAT_MODELS = {
+    "ollama": None,  # tous les modèles locaux
+    "gemini": ("gemini-helium", "gemini-4-helium"),
+}
+# Appels généraux du cerveau (tâches de projet Milo déjà réparties) : le
+# palier gratuit Qwen reste autorisé, comme dans milo.FREE_MODELS. Il n'est
+# en revanche jamais utilisé pour le chat ni la mémoire (voir ci-dessus).
+FREE_BRAIN_MODELS = {
+    **FREE_CHAT_MODELS,
+    "qwen": ("qwen-flash", "qwen-turbo"),
+}
+PROVIDER_LABELS_FR = {
+    "anthropic": "Claude", "openai": "ChatGPT", "gemini": "Gemini",
+    "qwen": "Qwen", "ollama": "le modèle local Ollama",
+}
+# Anciens réglages possibles dans milo_paused_providers : on comprend aussi
+# le nom affiché, pas seulement l'identifiant technique.
+PAUSE_ALIASES = {
+    "anthropic": "anthropic", "claude": "anthropic",
+    "openai": "openai", "chatgpt": "openai", "gpt": "openai",
+    "gemini": "gemini", "qwen": "qwen",
+    "ollama": "ollama", "local": "ollama",
+}
+
 _CODE = re.compile(
     r"```|\b(code|coder|script|fonction|function|bug|debug|erreur de compil|python|javascript|typescript|"
     r"java|c\+\+|sql|html|css|react|api|regex|algorithme|programme[rz]?|compile|stack ?trace|exception|"
@@ -148,17 +177,102 @@ class Brain:
         cfg = self.settings.get("providers", {}).get(pid, {})
         return cls(cfg.get("base_url", ""), self.keys.get(pid))
 
+    # ---------- mode gratuit et pause par IA (étanche) ----------
+    def free_mode(self):
+        return self.settings.get("milo_free_mode", True) is not False
+
+    def paused_providers(self):
+        paused = set()
+        for raw in self.settings.get("milo_paused_providers") or []:
+            pid = PAUSE_ALIASES.get(str(raw).strip().lower())
+            if pid:
+                paused.add(pid)
+        return paused
+
+    @staticmethod
+    def _is_free_ref(ref, allowed_models):
+        pid, model = split_ref(ref or "")
+        if pid not in allowed_models or not model:
+            return False
+        allowed = allowed_models[pid]
+        return allowed is None or model.lower() in allowed
+
+    def _block_reason(self, ref, chat_only=False):
+        """Message français simple si cet appel est interdit, sinon ''.
+
+        Revérifié à chaque appel (pas seulement au choix du modèle) : si
+        Maxence met une IA en pause ou active le mode gratuit entre-temps,
+        l'appel suivant est bloqué. La pause gagne toujours, même hors
+        mode gratuit et même pour un modèle gratuit de cette IA."""
+        pid, _model = split_ref(ref or "")
+        if pid not in REGISTRY:
+            return "Aucun modèle gratuit n'est disponible pour répondre. " \
+                   "Démarre Ollama sur ton PC, ou connecte Gemini Helium, puis réessaie."
+        label = PROVIDER_LABELS_FR.get(pid, pid)
+        if pid in self.paused_providers():
+            return (f"{label} est en pause : Milo ne l'appelle pas. "
+                    "Réactive-la dans Modèles si tu veux, ou laisse Milo répondre "
+                    "avec le modèle local Ollama ou Gemini Helium gratuit.")
+        if self.free_mode():
+            allowed = FREE_CHAT_MODELS if chat_only else FREE_BRAIN_MODELS
+            if not self._is_free_ref(ref, allowed):
+                return ("Mode gratuit actif : Milo n'appelle pas de modèle payant "
+                        f"({label} compris). Il répond avec le modèle local Ollama "
+                        "ou Gemini Helium gratuit. Aucun modèle payant n'a été appelé.")
+        return ""
+
+    def _chat_block_reason(self, ref):
+        return self._block_reason(ref, chat_only=True)
+
+    def _free_chat_refs(self, avail):
+        """Replis gratuits du chat/mémoire, dans l'ordre : Ollama local
+        d'abord, puis Gemini Helium. Les IA en pause sont exclues."""
+        paused = self.paused_providers()
+        out = []
+        if "ollama" not in paused:
+            out += [r for r in avail if r.startswith("ollama:")]
+        if "gemini" not in paused:
+            out += [f"gemini:{m}" for m in FREE_CHAT_MODELS["gemini"]
+                    if f"gemini:{m}" in avail]
+        return out
+
+    def _no_chat_model_message(self):
+        if self.free_mode():
+            return ("Mode gratuit actif, mais aucun modèle gratuit n'est disponible : "
+                    "démarre Ollama sur ton PC, ou connecte Gemini Helium, puis réessaie. "
+                    "Aucun modèle payant n'a été appelé.")
+        if self.paused_providers():
+            labels = ", ".join(PROVIDER_LABELS_FR[p] for p in sorted(self.paused_providers()))
+            return (f"Aucun modèle disponible hors pause ({labels} en pause) : "
+                    "démarre Ollama sur ton PC, connecte Gemini Helium, ou réactive "
+                    "une IA dans Modèles, puis réessaie.")
+        return ("Aucun modèle n'est disponible. Ajoute une clé API ou démarre "
+                "Ollama dans l'onglet Modèles.")
+
     def providers_state(self):
         cfgs = self.settings.get("providers", {})
+        paused = self.paused_providers()
         out = []
         for pid, cls in REGISTRY.items():
             cfg = cfgs.get(pid, {})
             info = self._models.get(pid, {})
+            models = info.get("models", [])
+            error = info.get("error")
+            # Une IA en pause (ou payante en mode gratuit) ne doit même pas
+            # être proposée dans les listes de choix, anciens modèles en
+            # cache compris. Le cache interne reste, pour le retour arrière.
+            if pid in paused:
+                models, error = [], error or "en pause : non appelé"
+            elif self.free_mode():
+                models = [m for m in models
+                          if self._is_free_ref(f"{pid}:{m}", FREE_BRAIN_MODELS)]
+                if not models and pid not in FREE_BRAIN_MODELS:
+                    error = error or "mode gratuit : non appelé"
             out.append({
                 "id": pid, "label": cls.label, "local": cls.local, "needs_key": cls.needs_key,
                 "enabled": bool(cfg.get("enabled", True)), "base_url": cfg.get("base_url", ""),
                 "has_key": self.keys.has(pid),
-                "models": info.get("models", []), "error": info.get("error"),
+                "models": models, "error": error,
                 "checked": info.get("checked"),
             })
         return out
@@ -170,7 +284,15 @@ class Brain:
         def probe(pid):
             p = self.provider(pid)
             entry = {"models": [], "error": None, "checked": time.time()}
-            if not cfgs.get(pid, {}).get("enabled", True):
+            if pid in self.paused_providers():
+                # Pause respectée partout : même la liste des modèles
+                # n'est pas demandée à cette IA.
+                entry["error"] = "en pause : non appelé"
+            elif self.free_mode() and pid not in FREE_BRAIN_MODELS:
+                # Claude/ChatGPT n'ont aucun palier gratuit ici : en mode
+                # gratuit, Milo ne les appelle même pas pour lister.
+                entry["error"] = "mode gratuit : non appelé"
+            elif not cfgs.get(pid, {}).get("enabled", True):
                 entry["error"] = "désactivé"
             elif not p.ready():
                 entry["error"] = "clé API manquante"
@@ -198,42 +320,122 @@ class Brain:
     def available(self):
         if not self._models_at:
             self.refresh_models()
-        return [f"{pid}:{m}" for pid in REGISTRY for m in self._models.get(pid, {}).get("models", [])]
+        # Une IA sondée pendant une pause / le mode gratuit, puis réactivée
+        # entre-temps, est re-sondée une fois : le retour arrière marche
+        # sans redémarrer Milo.
+        for pid in REGISTRY:
+            if self._models.get(pid, {}).get("error") in (
+                    "en pause : non appelé", "mode gratuit : non appelé") \
+                    and pid not in self.paused_providers() \
+                    and not (self.free_mode() and pid not in FREE_BRAIN_MODELS):
+                self.refresh_models(pid)
+        # Jamais un modèle en pause ou payant en mode gratuit, même s'il
+        # traîne dans un cache d'avant l'activation de la pause/du mode.
+        return [ref for pid in REGISTRY
+                for m in self._models.get(pid, {}).get("models", [])
+                for ref in (f"{pid}:{m}",) if not self._block_reason(ref)]
 
     def is_available(self, ref):
         return bool(ref) and ref in self.available()
 
     def pick_model(self, requested, text):
-        """Renvoie (liste de modèles candidats, route, raison)."""
-        avail = self.available()
-        if not avail:
-            raise ProviderError(
-                "Aucun modèle n'est disponible. Ajoutez une clé API ou démarrez Ollama dans l'onglet Modèles.")
-        default = self.settings.get("default_model")
-        if default not in avail:
-            # Repli : préférer un fournisseur visible dans le sélecteur
-            # (Ollama local d'abord, Gemini en secours), sinon le premier disponible.
-            visible = self.settings.get("model_picker_providers") or []
-            only_models = self.settings.get("model_picker_only_models") or {}
-            def _visible_refs(pid):
-                refs = [r for r in avail if r.startswith(pid + ":")]
-                allowed = only_models.get(pid)
-                if allowed:  # ex. Gemini : seul Helium, dans l'ordre de préférence
-                    refs = [f"{pid}:{m}" for m in allowed if f"{pid}:{m}" in refs]
-                return refs
-            default = next((r for pid in visible for r in _visible_refs(pid)), avail[0])
+        """Renvoie (liste de modèles candidats, route, raison).
+
+        Chat étanche : en mode gratuit, seuls Ollama local et Gemini
+        Helium peuvent être candidats, quoi que disent les anciens
+        réglages (modèle par défaut masqué, sélecteur élargi, choix
+        manuel d'un modèle payant…). Une IA en pause n'est jamais
+        candidate, même hors mode gratuit. Repli gratuit dans l'ordre
+        Ollama puis Helium ; si aucun modèle gratuit n'est là, message
+        simple en français et aucun appel payant."""
         route = classify(text)
+        avail = self.available()
+        # Candidats du chat : en mode gratuit, Ollama/Helium seulement
+        # (Qwen gratuit reste réservé aux tâches de projet). Hors mode
+        # gratuit, tout modèle disponible hors pause reste possible.
+        if self.free_mode():
+            chat_avail = [r for r in avail if self._is_free_ref(r, FREE_CHAT_MODELS)]
+        else:
+            chat_avail = [r for r in avail if not self._chat_block_reason(r)]
+        free_refs = self._free_chat_refs(avail)
+
+        def fallback(blocked_ref=""):
+            if not free_refs:
+                raise ProviderError(self._no_chat_model_message())
+            label = PROVIDER_LABELS_FR.get(split_ref(blocked_ref)[0], "")
+            if blocked_ref and split_ref(blocked_ref)[0] in self.paused_providers():
+                reason = (f"{label} est en pause : repli gratuit sur "
+                          "le modèle local Ollama ou Gemini Helium")
+            elif blocked_ref and self.free_mode():
+                reason = ("mode gratuit : repli sur le modèle local Ollama "
+                          "ou Gemini Helium gratuit, aucun modèle payant appelé")
+            else:
+                reason = "modèle gratuit (Ollama local d'abord, Gemini Helium en secours)"
+            return list(free_refs), route, reason
+
         if requested and requested != "auto":
-            if requested not in avail:
+            if self._chat_block_reason(requested):
+                return fallback(requested)
+            if requested not in chat_avail:
                 raise ProviderError(f"Le modèle {requested} n'est pas disponible actuellement.")
             return [requested], route, "choisi manuellement"
-        return [default], route, "modèle par défaut (Milo décide localement pour les projets)"
+
+        default = self.settings.get("default_model") or ""
+        if default and not self._chat_block_reason(default) and default in chat_avail:
+            # Le modèle par défaut d'abord, les replis gratuits ensuite
+            # si c'est un modèle gratuit (échec Ollama -> Helium).
+            cands = [default] + [r for r in free_refs if r != default] \
+                if self._is_free_ref(default, FREE_CHAT_MODELS) else [default]
+            return cands, route, "modèle par défaut (Milo décide localement pour les projets)"
+        if self.free_mode() or self.paused_providers():
+            # Ancien réglage masqué payant/en pause, ou pas de défaut :
+            # repli gratuit, jamais le premier modèle venu.
+            return fallback(default)
+        if not chat_avail:
+            raise ProviderError(self._no_chat_model_message())
+        # Hors mode gratuit et sans pause : comportement historique,
+        # fournisseur visible dans le sélecteur d'abord.
+        visible = self.settings.get("model_picker_providers") or []
+        only_models = self.settings.get("model_picker_only_models") or {}
+
+        def _visible_refs(pid):
+            refs = [r for r in chat_avail if r.startswith(pid + ":")]
+            allowed = only_models.get(pid)
+            if allowed:  # ex. Gemini : seul Helium, dans l'ordre de préférence
+                refs = [f"{pid}:{m}" for m in allowed if f"{pid}:{m}" in refs]
+            return refs
+
+        chosen = next((r for pid in visible for r in _visible_refs(pid)), chat_avail[0])
+        return [chosen], route, "modèle par défaut (Milo décide localement pour les projets)"
 
     def utility_ref(self, fallback):
-        u = self.settings.get("utility_model")
-        return u if self.is_available(u) else fallback
+        """Modèle utilitaire (mémoire, plan, vérification) assaini.
+
+        Un ancien utility_model payant ou en pause est ignoré : repli sur
+        le modèle de réponse s'il est gratuit/autorisé, sinon Ollama
+        local puis Gemini Helium. '' si rien d'autorisé : l'appelant
+        saute l'étape au lieu d'appeler un modèle payant."""
+        u = self.settings.get("utility_model") or ""
+        if u and not self._chat_block_reason(u) and self.is_available(u):
+            return u
+        if fallback and not self._chat_block_reason(fallback):
+            return fallback
+        free_refs = self._free_chat_refs(self.available())
+        return free_refs[0] if free_refs else ""
+
+    def _chat_ref_or_fallback(self, ref):
+        """Ref utilisable pour mémoire/plan/vérification, ou repli gratuit."""
+        if ref and not self._chat_block_reason(ref):
+            return ref
+        return self.utility_ref(ref)
 
     def stream(self, ref, system, messages, max_tokens=None, temperature=None):
+        # Dernier verrou, revérifié au moment de l'appel : aucun chemin
+        # (chat, mémoire, artefact, tâche de projet…) ne peut appeler une
+        # IA en pause, ni un modèle payant en mode gratuit.
+        blocked = self._block_reason(ref)
+        if blocked:
+            raise ProviderError(blocked)
         self._tl.calls = self.turn_calls() + 1
         pid, model = split_ref(ref)
         return self.provider(pid).stream(
@@ -244,13 +446,37 @@ class Brain:
     def complete(self, ref, system, messages, max_tokens=1200, temperature=0.2):
         return "".join(self.stream(ref, system, messages, max_tokens, temperature))
 
-    # ---------- embeddings ----------
-    def embedding_ref(self):
+    # ---------- embeddings (mémoire) ----------
+    def _raw_embedding_ref(self):
         ref = self.settings.get("embedding_model", "auto")
         return ref if ref and ref not in ("auto", "none") and ":" in ref else ""
 
+    def _embedding_block_reason(self, ref):
+        """Embeddings de la mémoire : en mode gratuit, seul le local
+        Ollama est appelé (Gemini Helium est un modèle de conversation,
+        pas d'embeddings) ; une IA en pause n'est jamais appelée. Un
+        ancien embedding_model payant masqué est donc ignoré, et la
+        mémoire continue avec son vecteur local (memory.py)."""
+        pid, _model = split_ref(ref or "")
+        if pid not in REGISTRY:
+            return "Aucun modèle d'embeddings local n'est réglé."
+        label = PROVIDER_LABELS_FR.get(pid, pid)
+        if pid in self.paused_providers():
+            return (f"{label} est en pause : Milo ne l'appelle pas pour la mémoire. "
+                    "La mémoire continue en local sur ton PC.")
+        if self.free_mode() and pid != "ollama":
+            return ("Mode gratuit actif : Milo n'appelle pas de modèle payant pour "
+                    "la mémoire. La mémoire continue en local sur ton PC ; pour des "
+                    "embeddings, règle un modèle Ollama local.")
+        return ""
+
+    def embedding_ref(self):
+        ref = self._raw_embedding_ref()
+        return ref if ref and not self._embedding_block_reason(ref) else ""
+
     def embed(self, text):
-        """Vecteur sémantique (vecteur, modèle) si un modèle d'embeddings est réglé et répond, sinon None."""
+        """Vecteur sémantique (vecteur, modèle) si un modèle d'embeddings
+        autorisé est réglé et répond, sinon None (repli local memory.py)."""
         ref = self.embedding_ref()
         if not ref:
             return None
@@ -262,13 +488,19 @@ class Brain:
             return None
 
     def reindex(self):
+        raw = self._raw_embedding_ref()
         ref = self.embedding_ref()
         if not ref:
+            if raw:
+                raise ProviderError(self._embedding_block_reason(raw))
             raise ProviderError("Aucun modèle d'embeddings n'est réglé.")
         pid, model = split_ref(ref)
         p = self.provider(pid)
         done, failed = 0, 0
         for m in self.store.memories_missing_ext(ref):
+            blocked = self._embedding_block_reason(ref)  # pause/mode gratuit revérifiés
+            if blocked:
+                raise ProviderError(blocked)
             try:
                 self.store.set_ext_vector(m["id"], p.embed(model, m["content"][:6000]), ref)
                 done += 1
@@ -341,6 +573,9 @@ class Brain:
         """Recherche reformulée en mémoire (mots-clés proposés par le modèle utilitaire)
         quand une demande personnelle n'a rien trouvé alors que la mémoire contient des souvenirs."""
         if not self.settings.get("memory_query_expansion", True):
+            return []
+        ref = self._chat_ref_or_fallback(ref)  # mémoire : gratuit/pause étanches
+        if not ref:
             return []
         found = {m["id"] for m in memories}
         with self.store.lock:
@@ -559,6 +794,11 @@ class Brain:
             self._set_activity("idle")
 
     def _verify(self, ref, question, answer):
+        ref = self._chat_ref_or_fallback(ref)
+        if not ref:
+            return {"checked": False, "ok": True, "problemes": [],
+                    "note": "vérification sautée : aucun modèle gratuit disponible, "
+                            "aucun modèle payant appelé"}
         try:
             raw = self.complete(ref, VERIFY_PROMPT, [{
                 "role": "user", "content": f"DEMANDE :\n{question}\n\nRÉPONSE PROPOSÉE :\n{answer}"}], 800)
@@ -576,6 +816,11 @@ class Brain:
         Nouveau fait : enregistré (sans doublon). Fait qui corrige un souvenir existant : selon le réglage
         memory_update_mode, proposé à l'utilisateur (« valider », par défaut) ou appliqué en gardant l'ancienne
         version dans l'historique (« auto »). Rien n'est jamais écrasé sans trace."""
+        ref = self._chat_ref_or_fallback(ref)  # mémoire : gratuit/pause étanches
+        if not ref:
+            return {"saved": [], "updated": [], "proposed": [],
+                    "error": "Mémoire non mise à jour : aucun modèle gratuit disponible, "
+                             "aucun modèle payant appelé."}
         known = list(known)
         seen = {m["id"] for m in known}
         for m in self.store.search_memories(user_text, 6):  # souvenirs proches, pour repérer une mise à jour

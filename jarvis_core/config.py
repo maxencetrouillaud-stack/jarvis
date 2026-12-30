@@ -89,7 +89,7 @@ DEFAULTS = {
     "milo_approval_threshold_usd": 1.0, # validation demandée avant une étape estimée au-dessus
     "milo_parallel": 2,            # tâches indépendantes lancées en parallèle
     "milo_remote_enabled": False,  # file d'ordres distante (Muse -> Milo), désactivée par défaut
-    "milo_remote_bind": "127.0.0.1",    # adresse d'écoute : mettre l'adresse Tailscale du PC
+    "milo_remote_bind": "127.0.0.1",    # écoute locale verrouillée, exposée par Tailscale Serve
     "milo_remote_port": 8766,
     "milo_remote_allow_public": False,  # ne jamais exposer publiquement sans le vouloir explicitement
     "providers": {

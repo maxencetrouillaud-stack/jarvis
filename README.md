@@ -13,7 +13,7 @@ Téléchargez le ZIP du dépôt (bouton vert « Code » → « Download ZIP »),
 extrayez-le, puis lancez « Lancer Jarvis » dans le dossier. Si Windows bloque
 le fichier, clic droit → Propriétés → case « Débloquer », puis relancez.
 Milo s'ouvre dans sa fenêtre ; l'interface locale écoute sur
-`http://127.0.0.1:8775/`. Vos données (réglages, clés, mémoire, projets)
+`http://127.0.0.1:8765/`. Vos données (réglages, clés, mémoire, projets)
 vivent dans `%APPDATA%\Jarvis`, séparées du dossier du programme : réinstaller
 le programme ne touche jamais aux données.
 
@@ -224,7 +224,7 @@ au micro si le navigateur la permet (sinon micro du clavier), statut en
 direct, résultat final lisible, historique des ordres envoyés depuis le
 mobile, lecture vocale des réponses en option. Pas d'appel vocal temps
 réel en v1. Garde d'hôte/origine : local et `*.ts.net` uniquement, rien
-d'exposé sur Internet, l'interface locale (8775) n'est jamais servie.
+d'exposé sur Internet, l'interface locale (8765) n'est jamais servie.
 
 Depuis la 1.9.8, les réponses récupérées dans Edge sont gardées entières
 (plafond énorme de 1 000 000 de caractères, jamais atteint en usage
@@ -257,6 +257,13 @@ code à l'IA code pour correction, au lieu d'un aperçu blanc.
 maintenant un stockage en mémoire de remplacement (localStorage,
 sessionStorage, cookies) avant le code du jeu : le bouton Jouer répond, le
 record est gardé le temps de l'aperçu, sans affaiblir l'isolation.
+
+**Correctifs d'audit (1.9.11)** : mode gratuit étanche (chat et mémoire
+n'appellent plus Claude en pause), résultat final = tâche la plus récente,
+Edge ne récupère jamais avant ton envoi manuel ni dans le mauvais profil,
+aperçu qui se recharge quand le résultat change, Milo ne s'arrête plus
+fenêtre fermée pendant un travail, mobile qui signale ses erreurs sans
+garder un mauvais jeton, sauvegardes et mises à jour sans perte silencieuse.
 
 **Milo répare tout seul (1.9.10)** : si la page finale est cassée (ex.
 faute de frappe `RYON` au lieu de `RAYON` dans un jeu, écran bleu), Milo

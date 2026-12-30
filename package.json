@@ -1,7 +1,7 @@
 {
   "name": "jarvis-ui",
   "private": true,
-  "version": "1.9.10",
+  "version": "1.9.11",
   "description": "Interface de Milo (React + TypeScript). Le fichier web/app.js fourni est déjà compilé.",
   "scripts": {
     "build": "esbuild ui/main.tsx --bundle --minify --target=es2020 --jsx=automatic --define:process.env.NODE_ENV=\\\"production\\\" --outfile=web/app.js",

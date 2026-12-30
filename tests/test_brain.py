@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_core import Base, blob, make_app, run_chat, text_of  # noqa: E402
 from jarvis_core import memory as mem  # noqa: E402
+from jarvis_core.providers import ProviderError  # noqa: E402
 from jarvis_core.server import serve  # noqa: E402
 
 class ModelPicker(Base):
@@ -340,6 +341,176 @@ class BrainHttp(Base):
         for gone in ("/api/sphere", "/api/kb/documents", "/api/hub", "/api/research", 
                      "/api/missions", "/api/tools", "/api/agents/log", "/api/knowledge/import"):
             self.assertEqual(self.call("GET", gone)[0], 404, gone)
+
+
+class FreeModeChatMemory(Base):
+    """Mode gratuit étanche + pause par IA, chat et mémoire.
+
+    Anciens réglages masqués (défaut/utilitaire/embeddings payants,
+    sélecteur élargi) : jamais Claude ni autre payant, repli Ollama
+    local puis Gemini Helium, message simple si rien de gratuit."""
+
+    @staticmethod
+    def posts(fake):
+        return [r for r in fake.requests if r[0] == "POST"]
+
+    def test_hidden_paid_settings_never_called_in_free_mode(self):
+        def ollama_script(body):
+            text = blob(body)
+            if "Tu gères la mémoire" in text:
+                return ('[{"contenu": "L’utilisateur s’appelle Maxence", '
+                        '"categorie": "profil", "importance": 5, "type": "durable", "jours": null}]')
+            if "vérificateur rigoureux" in text:
+                return '{"ok": true, "problemes": []}'
+            if "Décompose la demande" in text:
+                return "1. Répondre simplement"
+            return "Réponse locale gratuite."
+
+        fa = self.fake("anthropic", lambda b: "Réponse Claude payante")
+        fo = self.fake("ollama", ollama_script)
+        fg = self.fake("gemini", lambda b: "Réponse Helium",
+                       models=("gemini-pro", "gemini-helium"))
+        fq = self.fake("qwen", lambda b: "Réponse Qwen",
+                       models=("qwen-flash", "qwen-plus"))
+        app = make_app(
+            self.tmp,
+            {"anthropic": fa, "ollama": fo, "gemini": fg, "qwen": fq},
+            milo_free_mode=True,
+            default_model="anthropic:modele-a",       # ancien réglage masqué
+            utility_model="anthropic:modele-a",       # mémoire/plan/vérif
+            embedding_model="openai:text-embedding-3-small",
+            model_picker_providers=[],                # sélecteur élargi
+            model_picker_only_models={},
+            memory_auto_extract=True)
+        # Claude n'est même pas sondé pour lister ses modèles.
+        self.assertEqual(fa.requests, [])
+        # Choix auto et choix manuel payant : repli Ollama puis Helium.
+        cands, _, reason = app.brain.pick_model("auto", "Bonjour")
+        self.assertEqual(cands, ["ollama:modele-a", "ollama:modele-b",
+                                 "gemini:gemini-helium"])
+        self.assertIn("gratuit", reason)
+        cands, _, _ = app.brain.pick_model("anthropic:modele-a", "Bonjour")
+        self.assertEqual(cands[0], "ollama:modele-a")
+        cands, _, _ = app.brain.pick_model("gemini:gemini-pro", "Bonjour")
+        self.assertEqual(cands[0], "ollama:modele-a")
+        # Qwen gratuit reste réservé aux tâches de projet, pas au chat.
+        cands, _, _ = app.brain.pick_model("qwen:qwen-flash", "Bonjour")
+        self.assertEqual(cands[0], "ollama:modele-a")
+        # Utilitaire mémoire et embeddings assainis.
+        self.assertEqual(app.brain.utility_ref("anthropic:modele-a"),
+                         "ollama:modele-a")
+        self.assertEqual(app.brain.embedding_ref(), "")
+        self.assertIsNone(app.brain.embed("souvenir"))
+        with self.assertRaisesRegex(ProviderError, "Mode gratuit"):
+            app.brain.reindex()
+        # Chat profond complet : plan + réponse + vérification + mémoire,
+        # tout en local, zéro appel payant.
+        c = app.store.create_conversation()
+        ev = run_chat(app, c["id"], "Je m'appelle Maxence, réponds-moi", deep=True)
+        self.assertEqual(text_of(ev), "Réponse locale gratuite.")
+        self.assertEqual([e for e in ev if e["type"] == "meta"][0]["model"],
+                         "ollama:modele-a")
+        self.assertEqual(len([e for e in ev if e["type"] == "memories"][0]["saved"]), 1)
+        self.assertEqual(self.posts(fa), [])
+        self.assertEqual(self.posts(fg), [])
+        self.assertEqual(self.posts(fq), [])
+        self.assertTrue(self.posts(fo))
+        app.store.close()
+
+    def test_no_free_model_simple_french_message_no_paid_call(self):
+        fa = self.fake("anthropic", lambda b: "Claude")
+        fg = self.fake("gemini", lambda b: "Gemini pro", models=("gemini-pro",))
+        app = make_app(self.tmp, {"anthropic": fa, "gemini": fg},
+                       milo_free_mode=True, default_model="anthropic:modele-a",
+                       utility_model="gemini:gemini-pro")
+        with self.assertRaisesRegex(ProviderError, "aucun modèle gratuit"):
+            app.brain.pick_model("auto", "Bonjour")
+        c = app.store.create_conversation()
+        ev = run_chat(app, c["id"], "Bonjour")
+        self.assertEqual(ev[-1]["type"], "error")
+        self.assertIn("Mode gratuit actif", ev[-1]["message"])
+        self.assertIn("Aucun modèle payant n'a été appelé", ev[-1]["message"])
+        self.assertEqual(self.posts(fa), [])
+        self.assertEqual(self.posts(fg), [])
+        app.store.close()
+
+    def test_paused_ai_respected_everywhere_and_reversible(self):
+        fa = self.fake("anthropic", lambda b: "Claude")
+        fo = self.fake("ollama", lambda b: "Local")
+        fg = self.fake("gemini", lambda b: "Helium", models=("gemini-helium",))
+        app = make_app(self.tmp, {"anthropic": fa, "ollama": fo, "gemini": fg},
+                       milo_free_mode=False,
+                       milo_paused_providers=["anthropic", "gemini"],
+                       default_model="anthropic:modele-a",
+                       utility_model="gemini:gemini-helium",
+                       embedding_model="gemini:gemini-helium")
+        self.assertEqual(fa.requests, [])  # en pause : même pas sondée
+        self.assertEqual(fg.requests, [])
+        cands, _, reason = app.brain.pick_model("auto", "Bonjour")
+        self.assertEqual(cands, ["ollama:modele-a", "ollama:modele-b"])
+        self.assertIn("en pause", reason)
+        cands, _, _ = app.brain.pick_model("anthropic:modele-a", "Bonjour")
+        self.assertEqual(cands[0], "ollama:modele-a")
+        self.assertEqual(app.brain.utility_ref("anthropic:modele-a"),
+                         "ollama:modele-a")
+        self.assertIsNone(app.brain.embed("souvenir"))
+        with self.assertRaisesRegex(ProviderError, "en pause"):
+            app.brain.complete("anthropic:modele-a", "", [{"role": "user", "content": "x"}])
+        with self.assertRaisesRegex(ProviderError, "en pause"):
+            app.brain.complete("gemini:gemini-helium", "", [{"role": "user", "content": "x"}])
+        self.assertEqual(self.posts(fa), [])
+        self.assertEqual(self.posts(fg), [])
+        # Réactivation : Claude redevient disponible sans redémarrer.
+        app.settings.update({"milo_paused_providers": ["gemini"]})
+        cands, _, _ = app.brain.pick_model("anthropic:modele-a", "Bonjour")
+        self.assertEqual(cands, ["anthropic:modele-a"])
+        app.store.close()
+
+    def test_paused_free_models_leave_no_chat_fallback(self):
+        # Ollama et Gemini en pause en mode gratuit : Qwen gratuit ne
+        # prend pas le relais du chat, message simple, aucun appel.
+        fo = self.fake("ollama", lambda b: "Local")
+        fq = self.fake("qwen", lambda b: "Qwen", models=("qwen-flash",))
+        app = make_app(self.tmp, {"ollama": fo, "qwen": fq},
+                       milo_free_mode=True,
+                       milo_paused_providers=["ollama", "gemini"])
+        with self.assertRaisesRegex(ProviderError, "aucun modèle gratuit"):
+            app.brain.pick_model("auto", "Bonjour")
+        self.assertEqual(self.posts(fo), [])
+        self.assertEqual(self.posts(fq), [])
+        app.store.close()
+
+    def test_memory_learn_and_verify_fall_back_from_paid_ref(self):
+        fa = self.fake("anthropic", lambda b: "Claude")
+        def ollama_script(body):
+            if "vérificateur" in blob(body):
+                return '{"ok": true, "problemes": []}'
+            return ('[{"contenu": "L’utilisateur aime le vélo", '
+                    '"categorie": "préférences", "importance": 3, "type": "durable", "jours": null}]')
+        fo = self.fake("ollama", ollama_script)
+        app = make_app(self.tmp, {"anthropic": fa, "ollama": fo},
+                       milo_free_mode=True)
+        out = app.brain.learn("anthropic:modele-a", "J'aime le vélo", "Noté", [])
+        self.assertEqual(len(out["saved"]), 1)
+        check = app.brain._verify("anthropic:modele-a", "Question", "Réponse")
+        self.assertTrue(check["checked"])
+        self.assertTrue(check["model"].startswith("ollama:"))
+        self.assertEqual(self.posts(fa), [])
+        app.store.close()
+
+    def test_stream_guard_blocks_paid_but_keeps_free_project_models(self):
+        fq = self.fake("qwen", lambda b: "Qwen gratuit", models=("qwen-flash", "qwen-plus"))
+        fg = self.fake("gemini", lambda b: "Helium", models=("gemini-helium", "gemini-pro"))
+        app = make_app(self.tmp, {"qwen": fq, "gemini": fg}, milo_free_mode=True)
+        # Tâches de projet Milo : paliers gratuits autorisés.
+        self.assertEqual(app.brain.complete(
+            "qwen:qwen-flash", "", [{"role": "user", "content": "x"}]), "Qwen gratuit")
+        self.assertEqual(app.brain.complete(
+            "gemini:gemini-helium", "", [{"role": "user", "content": "x"}]), "Helium")
+        for ref in ("qwen:qwen-plus", "gemini:gemini-pro", "anthropic:modele-a"):
+            with self.assertRaisesRegex(ProviderError, "Mode gratuit"):
+                app.brain.complete(ref, "", [{"role": "user", "content": "x"}])
+        app.store.close()
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 // Milo mobile : coquille hors-ligne seulement. Jamais l'API, jamais le jeton.
-const CACHE = "milo-mobile-1.9.10";
+const CACHE = "milo-mobile-1.9.11";
 const SHELL = ["/milo/mobile/", "/milo/mobile/manifest.webmanifest", "/milo/mobile/icon.svg"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

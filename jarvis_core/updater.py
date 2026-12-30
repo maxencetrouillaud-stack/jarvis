@@ -28,7 +28,7 @@ DEFAULT_REPO = "maxencetrouillaud-stack/jarvis"
 RAW = "https://raw.githubusercontent.com/{repo}/{ref}/{path}"
 MANIFEST = "manifest.json"
 # seuls ces emplacements peuvent être écrits par une mise à jour
-ALLOWED = re.compile(r"^(?:run\.py|README\.md|install\.py|install\.ps1|[^/]+\.bat|jarvis\.ico|package\.json|"
+ALLOWED = re.compile(r"^(?:run\.py|README\.md|install\.py|install\.ps1|[^/]+\.bat|jarvis\.ico|package\.json|package-lock\.json|"
                      r"(?:jarvis_core|web|ui|tests|tools|extension)/[A-Za-z0-9_./ \-]+)$")
 SKIP_DIRS = {"__pycache__", "node_modules", ".git", "previous", "update-staging"}
 
@@ -194,6 +194,21 @@ class Updater:
                 self.state.update(installed=m["version"], busy="", progress="", error="")
                 return {"installed": m["version"], "files": len(changes)}
             except Exception as e:
+                # Retour arrière automatique : si le remplacement a commencé,
+                # on remet la version précédente plutôt qu'une version mixte.
+                prev = self.app_dir.parent / "previous"
+                if (prev / MANIFEST).exists():
+                    try:
+                        pm = json.loads((prev / MANIFEST).read_text(encoding="utf-8"))
+                        for p in pm["files"]:
+                            src = prev / safe_path(p)
+                            if src.exists():
+                                dest = self.app_dir / p
+                                dest.parent.mkdir(parents=True, exist_ok=True)
+                                shutil.copy2(src, dest)
+                        shutil.copy2(prev / MANIFEST, self.app_dir / MANIFEST)
+                    except Exception:
+                        pass
                 self.state.update(busy="", progress="", error=str(e))
                 raise
             finally:

@@ -47,6 +47,25 @@ class FakeBrain:
         return "Résultat complet et détaillé de la tâche, avec tout ce qu'il faut pour l'utiliser."
 
 
+
+def complete_dependencies(milo, pid, keep_id):
+    """Marque terminées les tâches dont keep_id dépend (récursivement),
+    comme après un vrai run : une tâche Edge n'est envoyable qu'après."""
+    project = milo.get(pid)
+    by_id = {t["id"]: t for t in project["tasks"]}
+    seen = set()
+    def visit(tid):
+        for dep in by_id.get(tid, {}).get("depends_on") or []:
+            if dep in seen or dep not in by_id:
+                continue
+            seen.add(dep)
+            visit(dep)
+            by_id[dep]["status"] = "terminée"
+            by_id[dep]["result"] = by_id[dep].get("result") or "Résultat de la tâche précédente, complet."
+    visit(keep_id)
+    milo._save(project)
+    return project
+
 class MiloTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -497,7 +516,7 @@ class MiloAssemblyTest(MiloTest):
             Milo._build_final = original
         self.assertEqual(done["final"]["status"], "repli")
         self.assertIn("assemblage complet a échoué", done["final"]["message"])
-        self.assertIn("meilleur morceau", done["final"]["message"])
+        self.assertIn("morceau le plus récent", done["final"]["message"])
         ws = self.milo.dir / project["id"]
         self.assertIn("+1", (ws / "resultat" / "index.html").read_text(encoding="utf-8"))
         # Rien n'est perdu : les morceaux des IA sont toujours là.
@@ -906,7 +925,10 @@ class MiloAiPagesImportTest(unittest.TestCase):
         self.assertIn("fichier", project["import_summary"])
         self.assertTrue(any("TODO" in t for t in project["import_todos"]))
         self.assertTrue(project["tasks"])  # prochaines tâches proposées
-        self.assertTrue(all("État du projet importé" in t["brief"] for t in project["tasks"]))
+        # Contexte importé transmis aux IA dans le prompt (une seule fois,
+        # pas tronqué dans chaque brief).
+        self.assertTrue(all("État du projet importé" in t["prompt"] for t in project["tasks"]))
+        self.assertTrue(all("Projet importé" in t["brief"] for t in project["tasks"]))
         ws = self.milo.dir / project["id"]
         self.assertTrue((ws / "import" / "artefact-claude.html").is_file())
         self.assertTrue((ws / "ETAT-DU-PROJET.md").is_file())
@@ -1020,9 +1042,12 @@ class MiloAgentsTest(unittest.TestCase):
         out = self.milo.run_agent(agent["id"])  # sans confirmation : rien ne se passe
         self.assertTrue(out["awaiting_confirmation"])
         self.assertEqual(out["open_url"], "")
-        self.assertIn("ne la fait pas tout seul", out["message"])
+        self.assertIn("n'ouvre jamais les packs tout seul", out["message"])
+        self.assertIn("jamais de diamants", out["message"])
         self.assertIn("interdit l'automatisation", out["message"])
-        out = self.milo.run_agent(agent["id"], confirm=True)
+        self.assertTrue(out["confirmation_id"])
+        out = self.milo.run_agent(agent["id"], confirm=True,
+                                  confirmation_id=out["confirmation_id"])
         self.assertEqual(out["open_url"], "https://jeu.example/packs")
         self.assertIn("à vous de cliquer", out["message"])
         self.assertIn("rien dépensé", out["message"])
@@ -1065,7 +1090,8 @@ class MiloAgentsTest(unittest.TestCase):
             ws = None
         view = milo_api.handle(App(), "GET", "/api/milo/agents", {}, lambda: {})
         self.assertTrue(view["agents"])
-        self.assertIn("confirmer", view["note"])
+        self.assertIn("confirmation", view["note"])
+        self.assertIn("jamais de diamants", view["note"])
         ui = (Path(__file__).resolve().parent.parent / "ui/milo.tsx").read_text(encoding="utf-8")
         self.assertIn("Agents planifiés", ui)
         self.assertIn("Confirmer et ouvrir la page", ui)
@@ -1142,18 +1168,31 @@ class MiloEdgeConnectorTest(unittest.TestCase):
         self.pid = project["id"]
         review = [t for t in project["tasks"] if t["type"] == "review"][0]
         self.tid = review["id"]
+        # Dépendances terminées : ces tests visent Edge, pas le verrou
+        # « pas avant les dépendances » (testé dans l'autre classe).
+        for t in project["tasks"]:
+            if t["id"] != self.tid:
+                t["status"] = "terminée"; t["result"] = "fait"
+        self.milo._save(project)
         self.milo.set_task_channel(self.pid, self.tid, "page", "anthropic")
+        complete_dependencies(self.milo, self.pid, self.tid)
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def _fake_extension(self, replies):
-        """Extension simulée : poll -> commande -> résultat, comme background.js."""
+        """Extension simulée : poll -> commande -> résultat, comme background.js.
+        Profil identifié, comme la vraie extension : une commande n'est
+        prise que par le profil destinataire."""
+        self.milo.edge_poll(0, "profil-principal", "Profil principal")
         def run():
             for reply in replies:
-                command = self.milo.edge_poll(5)
+                command = self.milo.edge_poll(5, "profil-principal", "Profil principal")
                 assert command, "commande Edge attendue"
-                self.milo.edge_result(command["id"], reply(command))
+                self.milo.edge_result(command["id"],
+                                      {"profile_id": "profil-principal",
+                                       "profile_label": "Profil principal",
+                                       **reply(command)})
         t = threading.Thread(target=run, daemon=True)
         t.start()
         return t
@@ -1202,6 +1241,10 @@ class MiloEdgeConnectorTest(unittest.TestCase):
         task = [t for t in self.milo.get(self.pid)["tasks"] if t["id"] == self.tid][0]
         self.assertEqual(task["status"], "en attente de ton clic Envoyer dans Edge")
         self.assertFalse(any(c.startswith(("anthropic:", "openai:")) for c in self.brain.calls))
+        # Avant la confirmation d'envoi manuel : récupération interdite.
+        with self.assertRaisesRegex(ValueError, "Pas encore envoyé"):
+            self.milo.edge_fetch_task(self.pid, self.tid)
+        self.milo.mark_task_sent(self.pid, self.tid)  # Maxence a cliqué Envoyer dans Edge
         out = self.milo.edge_fetch_task(self.pid, self.tid)
         ext.join(5)
         self.assertIn("Résultat récupéré depuis Edge", out["message"])
@@ -1213,6 +1256,7 @@ class MiloEdgeConnectorTest(unittest.TestCase):
 
     def test_fetch_not_ready_and_extension_error(self):
         self.milo.edge_token(create=True)
+        self.milo.mark_task_sent(self.pid, self.tid)
         ext = self._fake_extension([
             lambda c: {"ok": False, "message": "Réponse pas encore prête : l'IA répond encore."}])
         with self.assertRaisesRegex(ValueError, "pas encore prête"):
@@ -1286,6 +1330,11 @@ class MiloEdgeConnectorTest(unittest.TestCase):
         ui = (root / "ui/milo.tsx").read_text(encoding="utf-8")
         self.assertIn("Récupérer le résultat dans Edge</button>", ui)
         self.assertIn('className="btn primary" disabled={!edgeConnected(t)}', ui)
+        # Un seul bouton principal selon l'état, récupération seulement
+        # après confirmation de l'envoi manuel.
+        self.assertIn("edgeStep(t) === \"confirm-sent\"", ui)
+        self.assertIn("J'ai cliqué Envoyer dans Edge</button>", ui)
+        self.assertIn('edgeStep(t) === "fetch"', ui)
         self.assertIn("Secours : navigateur interne de Milo / copier-coller", ui)
         self.assertIn("Secours : va chercher le résultat (navigateur interne)", ui)
         self.assertIn("Secours : préparer l'envoi (navigateur interne)", ui)
@@ -1301,7 +1350,7 @@ class MiloEdgeConnectorTest(unittest.TestCase):
         # Backend : l'état connecté arrive à l'UI par compte, pour les
         # 4 IA Edge (Gemini, ChatGPT, Qwen, Claude).
         self.milo.edge_token(create=True)
-        self.milo.edge_poll(0)
+        self.milo.edge_poll(0, "profil-principal", "Profil principal")
         detail = self.milo.project_detail(self.pid)
         task = [t for t in detail["tasks"] if t["id"] == self.tid][0]
         self.assertTrue(any(a["connected"] for a in task["accounts"]))
@@ -1317,6 +1366,7 @@ class MiloEdgeConnectorTest(unittest.TestCase):
         self.milo.edge_token(create=True)
         fragment = "Attention : les bibliothèques 3D peuvent nécessiter Internet. " * 4
         self.assertLess(len(fragment), 350)
+        self.milo.mark_task_sent(self.pid, self.tid)
         ext = self._fake_extension([
             lambda c: {"ok": True, "result": fragment}])
         with self.assertRaisesRegex(ValueError, "fragment trop court"):
@@ -1326,11 +1376,14 @@ class MiloEdgeConnectorTest(unittest.TestCase):
         self.assertNotEqual(task["status"], "terminée")
         self.assertEqual(task["manual_status"], "clique Récupérer le résultat")
         # Lecture robuste côté extension : attente fin de génération,
-        # stabilité du texte, bloc le plus long, Stop en français.
+        # stabilité obligatoire, dernier bloc assistant seulement,
+        # aucun repli paragraphes, Stop en français.
         root = Path(__file__).resolve().parent.parent
         content = (root / "web/extension/content.js").read_text(encoding="utf-8")
-        for needle in ("stable", "Arrêter", "slice(-3)", "readAnswer(msg.provider"):
+        for needle in ("isStable", "Arrêter", "Dernier bloc assistant SEULEMENT",
+                       "Aucun repli", "readAnswer(msg.provider"):
             self.assertIn(needle, content)
+        self.assertNotIn("slice(-3)", content)
         # Supprimer un résultat pas bon et recommencer.
         self.milo.submit_task_result(self.pid, self.tid, fragment)
         task = [t for t in self.milo.get(self.pid)["tasks"] if t["id"] == self.tid][0]
@@ -1365,7 +1418,7 @@ class MiloEdgeRouting195Test(unittest.TestCase):
 
     def _connect_edge(self):
         self.milo.edge_token(create=True)
-        self.milo.edge_poll(0)  # l'extension vient de se signaler
+        self.milo.edge_poll(0, "profil-principal", "Profil principal")
         self.assertTrue(self.milo.edge_status()["connected"])
 
     def test_edge_connected_routes_by_strengths_free(self):
@@ -1431,15 +1484,18 @@ class MiloEdgeRouting195Test(unittest.TestCase):
         project = self.milo.create("Crée une application de suivi")
         review = [t for t in project["tasks"] if t["type"] == "review"][0]
         self.assertEqual((review["provider"], review["channel"]), ("anthropic", "page"))
+        complete_dependencies(self.milo, project["id"], review["id"])
         seen = []
 
         def fake_ext(replies):
             def run():
                 for reply in replies:
-                    command = self.milo.edge_poll(5)
+                    command = self.milo.edge_poll(5, "profil-principal", "Profil principal")
                     assert command
                     seen.append(command)
-                    self.milo.edge_result(command["id"], reply(command))
+                    self.milo.edge_result(command["id"],
+                                          {"profile_id": "profil-principal",
+                                           **reply(command)})
             t = threading.Thread(target=run, daemon=True)
             t.start()
             return t
@@ -1458,6 +1514,9 @@ class MiloEdgeRouting195Test(unittest.TestCase):
         self.assertEqual(task["edge_tab_url"], "https://claude.ai/chat/abc")
         # Aucun envoi automatique, aucune API Claude/ChatGPT appelée.
         self.assertFalse(any(c.startswith(("anthropic:", "openai:")) for c in self.brain.calls))
+        with self.assertRaisesRegex(ValueError, "Pas encore envoyé"):
+            self.milo.edge_fetch_task(project["id"], review["id"])
+        self.milo.mark_task_sent(project["id"], review["id"])
         out = self.milo.edge_fetch_task(project["id"], review["id"])
         ext.join(5)
         # La récupération vise l'onglet mémorisé, pas le premier onglet venu.
@@ -1471,11 +1530,14 @@ class MiloEdgeRouting195Test(unittest.TestCase):
         self._connect_edge()
         project = self.milo.create("Crée une application de suivi")
         review = [t for t in project["tasks"] if t["type"] == "review"][0]
+        complete_dependencies(self.milo, project["id"], review["id"])
 
+        self.milo.mark_task_sent(project["id"], review["id"])
         def run():
-            command = self.milo.edge_poll(5)
+            command = self.milo.edge_poll(5, "profil-principal", "Profil principal")
             self.milo.edge_result(command["id"],
-                                  {"ok": False, "message": "Réponse pas encore prête."})
+                                  {"ok": False, "profile_id": "profil-principal",
+                                   "message": "Réponse pas encore prête."})
         t = threading.Thread(target=run, daemon=True)
         t.start()
         with self.assertRaisesRegex(ValueError, "pas encore prête"):
@@ -1524,6 +1586,7 @@ class MiloSecondAccount196Test(unittest.TestCase):
         self.review = [t for t in project["tasks"] if t["type"] == "review"][0]
         self.assertEqual((self.review["provider"], self.review["channel"]),
                          ("anthropic", "page"))
+        complete_dependencies(self.milo, self.pid, self.review["id"])
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -1616,6 +1679,9 @@ class MiloSecondAccount196Test(unittest.TestCase):
                                  "voici la version finale complète et vérifiée." + " Détail vérifié point par point, tâche par tâche." * 10},
         ])
         self.milo.edge_send_task(self.pid, self.review["id"], secondary["id"])
+        with self.assertRaisesRegex(ValueError, "Pas encore envoyé"):
+            self.milo.edge_fetch_task(self.pid, self.review["id"])
+        self.milo.mark_task_sent(self.pid, self.review["id"])
         out = self.milo.edge_fetch_task(self.pid, self.review["id"])
         t.join(5)
         self.assertIn("Claude secondaire", out["message"])
@@ -1700,7 +1766,7 @@ class MiloSecondAccount196Test(unittest.TestCase):
         self.assertNotIn(".click()", content)  # jamais d'envoi automatique
         manifest = json.loads((root / "web/extension/manifest.json")
                               .read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "1.9.10")
+        self.assertEqual(manifest["version"], "1.9.11")
         self.assertNotIn("cookies", manifest["permissions"])
 
 
@@ -1806,7 +1872,7 @@ class MiloMobile197Test(unittest.TestCase):
         self.assertIn("Milo mobile", readme)
         self.assertIn("/milo/mobile/", readme)
         from jarvis_core import __version__
-        self.assertEqual(__version__, "1.9.10")
+        self.assertEqual(__version__, "1.9.11")
 
 
 class MiloEdgeLongResult198Test(unittest.TestCase):
@@ -1826,6 +1892,7 @@ class MiloEdgeLongResult198Test(unittest.TestCase):
         code = [t for t in project["tasks"] if t["type"] == "code"][0]
         self.tid = code["id"]
         self.milo.set_task_channel(self.pid, self.tid, "page", "qwen")
+        complete_dependencies(self.milo, self.pid, self.tid)
         self.milo.edge_token(create=True)
 
     def tearDown(self):
@@ -1833,11 +1900,18 @@ class MiloEdgeLongResult198Test(unittest.TestCase):
         self.tmp.cleanup()
 
     def _fake_extension(self, replies):
+        """Extension simulée : poll -> commande -> résultat, comme background.js.
+        Profil identifié, comme la vraie extension : une commande n'est
+        prise que par le profil destinataire."""
+        self.milo.edge_poll(0, "profil-principal", "Profil principal")
         def run():
             for reply in replies:
-                command = self.milo.edge_poll(5)
+                command = self.milo.edge_poll(5, "profil-principal", "Profil principal")
                 assert command, "commande Edge attendue"
-                self.milo.edge_result(command["id"], reply(command))
+                self.milo.edge_result(command["id"],
+                                      {"profile_id": "profil-principal",
+                                       "profile_label": "Profil principal",
+                                       **reply(command)})
         t = threading.Thread(target=run, daemon=True)
         t.start()
         return t
@@ -1849,6 +1923,7 @@ class MiloEdgeLongResult198Test(unittest.TestCase):
                 f"<body><canvas></canvas><script>{body}\n"
                 "const FIN_DU_CODE = true;</script></body></html>\n```")
         self.assertGreater(len(html), 4000)
+        self.milo.mark_task_sent(self.pid, self.tid)
         ext = self._fake_extension([lambda c: {"ok": True, "result": html}])
         out = self.milo.edge_fetch_task(self.pid, self.tid)
         ext.join(5)
@@ -1871,6 +1946,7 @@ class MiloEdgeLongResult198Test(unittest.TestCase):
         self.assertIn("</html>", page)
 
     def test_truncated_edge_result_refused_not_validated(self):
+        self.milo.mark_task_sent(self.pid, self.tid)
         ext = self._fake_extension([lambda c: {
             "ok": True, "result": "x" * 5000, "truncated": True,
             "result_chars": 250000}])
@@ -1921,11 +1997,11 @@ class MiloEdgeLongResult198Test(unittest.TestCase):
 
     def test_version_198(self):
         from jarvis_core import __version__
-        self.assertEqual(__version__, "1.9.10")
+        self.assertEqual(__version__, "1.9.11")
         manifest = json.loads((Path(__file__).resolve().parent.parent
                                / "web/extension/manifest.json")
                               .read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "1.9.10")
+        self.assertEqual(manifest["version"], "1.9.11")
 
 
 class MiloPausedProvider198Test(unittest.TestCase):
@@ -2131,11 +2207,11 @@ document.getElementById("btnJouer").addEventListener("click", function(){
 
     def test_version_199(self):
         from jarvis_core import __version__
-        self.assertEqual(__version__, "1.9.10")
+        self.assertEqual(__version__, "1.9.11")
         root = Path(__file__).resolve().parent.parent
         manifest = json.loads((root / "web/extension/manifest.json")
                               .read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "1.9.10")
+        self.assertEqual(manifest["version"], "1.9.11")
 
 class MiloLocalRepair1910Test(unittest.TestCase):
     """1.9.10 : Milo répare tout seul en local d'abord (demande de
@@ -2275,8 +2351,540 @@ class MiloLocalRepair1910Test(unittest.TestCase):
 
     def test_version_1910(self):
         from jarvis_core import __version__
-        self.assertEqual(__version__, "1.9.10")
+        self.assertEqual(__version__, "1.9.11")
         root = Path(__file__).resolve().parent.parent
         manifest = json.loads((root / "web/extension/manifest.json")
                               .read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "1.9.10")
+        self.assertEqual(manifest["version"], "1.9.11")
+
+
+class MiloLatestCodeAndEdgeGuardTest(unittest.TestCase):
+    """Correctifs : résultat final = tâche code la plus récente (une
+    réparation courte remplace l'ancien code cassé plus long) et
+    tâches Edge non envoyables avant dépendances terminées, pause et
+    dépendances revérifiées au clic Envoyer/Récupérer (backend)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name)
+        self.settings = Settings(home / "settings.json")  # mode gratuit
+        self.keys = SecretStore(home / "keys.json")
+        self.brain = FakeBrain(FREE_MODELS)
+        self.milo = Milo(self.settings, self.keys, self.brain, home)
+        self.milo.edge_token(create=True)
+        self.milo.edge_poll(0, "profil-principal", "Profil principal")
+        self.assertTrue(self.milo.edge_status()["connected"])
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _fake_extension(self, replies):
+        def run():
+            for reply in replies:
+                command = self.milo.edge_poll(5, "profil-principal", "Profil principal")
+                assert command, "commande Edge attendue"
+                self.milo.edge_result(command["id"], {"profile_id": "profil-principal", **reply(command)})
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        return t
+
+    @staticmethod
+    def _page(marker, padding=0):
+        return ("<!DOCTYPE html>\n<html lang=\"fr\"><head><meta charset=\"utf-8\">"
+                f"<title>{marker}</title></head><body><p>{marker}</p>"
+                + ("<!-- " + "x" * padding + " -->" if padding else "")
+                + "<script>const ok = true;</script></body></html>")
+
+    def test_shorter_recent_repair_replaces_longer_old_code(self):
+        project = self.milo.create("Un jeu de vélo jouable")
+        base = project["tasks"][0]
+        old = dict(base, id="code-ancien", type="code", provider="qwen",
+                   channel="page", status="terminée", depends_on=[],
+                   completed_at=100.0,
+                   result=self._page("ANCIEN_CODE_CASSE", padding=20000))
+        repair = dict(base, id="repair-recent", type="code", provider="qwen",
+                      channel="page", status="terminée", depends_on=[],
+                      completed_at=200.0,
+                      title="Réparation du code (page finale cassée)",
+                      result=self._page("REPARATION_COURTE"))
+        self.assertLess(len(repair["result"]), len(old["result"]))
+        # Réparation d'abord dans la liste : c'est sa récence qui gagne,
+        # pas sa place ni sa longueur.
+        project["tasks"] = [repair, old]
+        self.milo._save(project)
+        done = self.milo.run(project["id"])
+        page = (self.milo.dir / project["id"] / "resultat" / "index.html") \
+            .read_text(encoding="utf-8")
+        self.assertIn("REPARATION_COURTE", page)
+        self.assertNotIn("ANCIEN_CODE_CASSE", page)
+        self.assertTrue(done["final"]["status"].startswith("assemblé"))
+        self.assertNotIn("cassé", done["final"]["status"])
+        # Re-soumettre l'ancienne tâche la rend la plus récente :
+        # son nouveau résultat redevient le final.
+        out = self.milo.submit_task_result(
+            project["id"], "code-ancien", self._page("NOUVELLE_VERSION"))
+        page = (self.milo.dir / project["id"] / "resultat" / "index.html") \
+            .read_text(encoding="utf-8")
+        self.assertIn("NOUVELLE_VERSION", page)
+        self.assertNotIn("REPARATION_COURTE", page)
+        task = [t for t in out["tasks"] if t["id"] == "code-ancien"][0]
+        self.assertGreater(task["completed_at"], 200.0)
+
+    def test_edge_send_fetch_blocked_until_dependencies_done(self):
+        project = self.milo.create("Crée une application de suivi")
+        review = [t for t in project["tasks"] if t["type"] == "review"][0]
+        self.assertEqual((review["provider"], review["channel"]),
+                         ("anthropic", "page"))
+        self.assertTrue(review["depends_on"])
+        for action in (lambda: self.milo.edge_send_task(project["id"], review["id"]),
+                       lambda: self.milo.edge_fetch_task(project["id"], review["id"]),
+                       lambda: self.milo.prepare_task(project["id"], review["id"]),
+                       lambda: self.milo.mark_task_sent(project["id"], review["id"])):
+            with self.assertRaisesRegex(ValueError, "Pas encore.*attend d'abord"):
+                action()
+        # Aucune commande Edge créée, aucun envoi automatique.
+        self.assertEqual(self.milo._edge_queue, [])
+        task = [t for t in self.milo.get(project["id"])["tasks"]
+                if t["id"] == review["id"]][0]
+        self.assertNotEqual(task["manual_status"],
+                            "en attente de ton clic Envoyer dans Edge")
+        # Dépendances terminées : l'envoi redevient possible.
+        complete_dependencies(self.milo, project["id"], review["id"])
+        ext = self._fake_extension([
+            lambda c: {"ok": True, "tab_url": "https://claude.ai/chat/x",
+                       "tab_id": 3, "message": "rempli"}])
+        out = self.milo.edge_send_task(project["id"], review["id"])
+        ext.join(5)
+        self.assertIn("en attente de ton clic Envoyer dans Edge", out["message"])
+
+    def test_edge_pause_rechecked_at_send_and_fetch(self):
+        project = self.milo.create("Crée une application de suivi")
+        review = [t for t in project["tasks"] if t["type"] == "review"][0]
+        complete_dependencies(self.milo, project["id"], review["id"])
+        # Pause activée après la planification : Envoyer refusé.
+        self.settings.update({"milo_paused_providers": ["anthropic"]})
+        with self.assertRaisesRegex(ValueError, "Claude est en pause"):
+            self.milo.edge_send_task(project["id"], review["id"])
+        with self.assertRaisesRegex(ValueError, "en pause"):
+            self.milo.set_task_channel(project["id"], review["id"],
+                                       "page", "anthropic")
+        self.assertEqual(self.milo._edge_queue, [])
+        # Réactivée : envoi OK. Pause remise avant Récupérer : refusé.
+        self.settings.update({"milo_paused_providers": []})
+        ext = self._fake_extension([
+            lambda c: {"ok": True, "tab_url": "https://claude.ai/chat/x",
+                       "tab_id": 3, "message": "rempli"}])
+        self.milo.edge_send_task(project["id"], review["id"])
+        ext.join(5)
+        self.settings.update({"milo_paused_providers": ["claude"]})  # alias
+        with self.assertRaisesRegex(ValueError, "Claude est en pause"):
+            self.milo.edge_fetch_task(project["id"], review["id"])
+        self.assertEqual(self.milo._edge_queue, [])
+        # Pause propre au projet (« sans Claude ») : refusé aussi.
+        self.settings.update({"milo_paused_providers": []})
+        proj = self.milo.get(project["id"])
+        proj["paused_providers"] = ["anthropic"]
+        self.milo._save(proj)
+        with self.assertRaisesRegex(ValueError, "Claude est en pause"):
+            self.milo.edge_fetch_task(project["id"], review["id"])
+        self.assertEqual(self.milo._edge_queue, [])
+
+    def test_edge_pages_disabled_in_free_mode_rechecked(self):
+        project = self.milo.create("Crée une application de suivi")
+        review = [t for t in project["tasks"] if t["type"] == "review"][0]
+        complete_dependencies(self.milo, project["id"], review["id"])
+        self.settings.update({"milo_edge_pages_free": False})
+        with self.assertRaisesRegex(ValueError, "pages Edge désactivées"):
+            self.milo.edge_send_task(project["id"], review["id"])
+        self.assertEqual(self.milo._edge_queue, [])
+        # Le secours copier/coller reste possible, lui.
+        prep = self.milo.prepare_task(project["id"], review["id"])
+        self.assertIn("application de suivi", prep["prompt"])
+
+    def test_assembly_helper_and_local_planner_respect_pause(self):
+        project = self.milo.create("Un petit site")
+        calls = []
+
+        def complete(ref, system, messages, max_tokens=8000):
+            calls.append(ref)
+            return self._page("ASSEMBLE")
+
+        self.settings.update({"milo_paused_providers": ["ollama", "gemini"]})
+        doc, who = self.milo._assembly_agent_html(
+            project, ["<p>fragment</p>"], complete)
+        self.assertIn("ASSEMBLE", doc)
+        self.assertTrue(calls and all(c.startswith("qwen:qwen-")
+                                      and ("flash" in c or "turbo" in c)
+                                      for c in calls), calls)
+        self.assertEqual(self.milo._local_ref(), "")  # chef local sans token
+        plan = self.milo.plan("Crée une application de suivi")
+        self.assertIn("règles locales", plan["planner"])
+        # Tout le gratuit en pause : l'aide à l'assemblage n'appelle rien.
+        self.settings.update(
+            {"milo_paused_providers": ["ollama", "gemini", "qwen"]})
+        calls.clear()
+        doc, who = self.milo._assembly_agent_html(
+            project, ["<p>fragment</p>"], complete)
+        self.assertEqual((doc, who, calls), ("", "", []))
+
+
+class MiloAuditEdgeAgentsZipTest(unittest.TestCase):
+    """Correctifs audit : Edge (envoi manuel d'abord, bon profil, dernier
+    bloc stable, pas de bout de prompt), agents packs WAX (URL requise,
+    confirmation liée, jamais d'ouverture auto ni de diamants), import
+    ZIP (rien tronqué/écrasé en silence, contexte IA suffisant)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name)
+        self.home = home
+        self.settings = Settings(home / "settings.json")
+        self.keys = SecretStore(home / "keys.json")
+        self.milo = Milo(self.settings, self.keys, FakeBrain(FREE_MODELS), home)
+        self.milo.edge_token(create=True)
+        project = self.milo.create("Crée une application de suivi")
+        self.pid = project["id"]
+        review = [t for t in project["tasks"] if t["type"] == "review"][0]
+        self.tid = review["id"]
+        # Dépendances terminées : ces tests visent Edge, pas le verrou
+        # « pas avant les dépendances » (testé dans l'autre classe).
+        for t in project["tasks"]:
+            if t["id"] != self.tid:
+                t["status"] = "terminée"; t["result"] = "fait"
+        self.milo._save(project)
+        self.milo.set_task_channel(self.pid, self.tid, "page", "anthropic")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _task(self):
+        return [t for t in self.milo.get(self.pid)["tasks"] if t["id"] == self.tid][0]
+
+    def _ext(self, replies, profile="profil-principal", label="Profil principal"):
+        self.milo.edge_poll(0, profile, label)
+        def run():
+            for reply in replies:
+                command = self.milo.edge_poll(5, profile, label)
+                assert command, "commande Edge attendue"
+                self.milo.edge_result(command["id"],
+                                      {"profile_id": profile, "profile_label": label,
+                                       **reply(command)})
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        return t
+
+    # ---------------------------------------------------------- Edge
+    def test_fetch_forbidden_before_manual_send_no_command_queued(self):
+        self.milo.edge_poll(0, "profil-principal", "Profil principal")
+        with self.assertRaisesRegex(ValueError, "Pas encore envoyé"):
+            self.milo.edge_fetch_task(self.pid, self.tid)
+        self.assertEqual(self.milo._edge_queue, [])  # Edge même pas lu
+        self.assertNotEqual(self._task()["status"], "terminée")
+        # Rempli mais pas envoyé : toujours interdit.
+        ext = self._ext([lambda c: {"ok": True, "tab_id": 3,
+                                    "tab_url": "https://claude.ai/chat/x",
+                                    "message": "rempli"}])
+        self.milo.edge_send_task(self.pid, self.tid)
+        ext.join(5)
+        with self.assertRaisesRegex(ValueError, "Pas encore envoyé"):
+            self.milo.edge_fetch_task(self.pid, self.tid)
+        self.assertEqual(self.milo._edge_queue, [])
+        self.assertFalse(self._task().get("result"))
+
+    def test_principal_never_goes_to_secondary_profile(self):
+        self.milo.edge_poll(0, "profil-principal", "Profil principal")
+        self.milo.edge_poll(0, "profil-secondaire", "Claude secondaire")
+        self.milo.add_ai_account("anthropic", "Claude secondaire", "profil-secondaire")
+        # Principal non relié + un 3e profil ouvert : ambigu, refus net.
+        self.milo.edge_poll(0, "profil-troisieme", "Autre profil")
+        with self.assertRaisesRegex(ValueError, "Plusieurs profils Edge"):
+            self.milo.edge_send_task(self.pid, self.tid, "anthropic-principal")
+        self.assertEqual(self.milo._edge_queue, [])
+        # Principal relié à son profil : le secondaire ne prend rien.
+        self.milo.update_ai_account("anthropic-principal", profile_id="profil-principal")
+        seen = {}
+        def secondary():
+            seen["secondary"] = self.milo.edge_poll(1, "profil-secondaire",
+                                                    "Claude secondaire")
+        t = threading.Thread(target=secondary, daemon=True); t.start()
+        ext = self._ext([lambda c: {"ok": True, "tab_id": 5,
+                                    "tab_url": "https://claude.ai/chat/p",
+                                    "message": "rempli"}])
+        out = self.milo.edge_send_task(self.pid, self.tid, "anthropic-principal")
+        ext.join(5); t.join(5)
+        self.assertIsNone(seen["secondary"])
+        self.assertEqual(self._task()["edge_profile_id"], "profil-principal")
+        self.assertIn("Claude principal", out["message"])
+
+    def test_only_secondary_open_principal_refused(self):
+        home2 = self.home / "autre"
+        home2.mkdir(parents=True)
+        milo2 = Milo(Settings(home2 / "settings.json"),
+                     SecretStore(home2 / "keys.json"),
+                     FakeBrain(FREE_MODELS), home2)
+        milo2.edge_token(create=True)
+        milo2.edge_poll(0, "profil-secondaire", "Claude secondaire")
+        milo2.add_ai_account("anthropic", "Claude secondaire", "profil-secondaire")
+        project = milo2.create("Crée une application de suivi")
+        review = [t for t in project["tasks"] if t["type"] == "review"][0]
+        for t in project["tasks"]:
+            if t["id"] != review["id"]:
+                t["status"] = "terminée"; t["result"] = "fait"
+        milo2._save(project)
+        milo2.set_task_channel(project["id"], review["id"], "page", "anthropic")
+        with self.assertRaisesRegex(ValueError, "pas celui de"):
+            milo2.edge_send_task(project["id"], review["id"], "anthropic-principal")
+        self.assertEqual(milo2._edge_queue, [])
+        acc = [a for a in milo2.ai_accounts() if a["id"] == "anthropic-principal"][0]
+        self.assertFalse(acc["connected"])
+
+    def test_result_from_wrong_profile_never_validates(self):
+        ext = self._ext([lambda c: {"ok": True, "tab_id": 3,
+                                    "tab_url": "https://claude.ai/chat/x",
+                                    "message": "rempli"}])
+        self.milo.edge_send_task(self.pid, self.tid)
+        ext.join(5)
+        self.milo.mark_task_sent(self.pid, self.tid)
+        # La réponse arrive du profil secondaire : refusée, tâche non terminée.
+        def wrong():
+            command = self.milo.edge_poll(5, "profil-principal", "Profil principal")
+            self.milo.edge_result(command["id"], {
+                "ok": True, "profile_id": "profil-secondaire",
+                "result": "Réponse du mauvais compte, longue et complète. " * 20})
+        t = threading.Thread(target=wrong, daemon=True); t.start()
+        with self.assertRaisesRegex(ValueError, "autre profil Edge"):
+            self.milo.edge_fetch_task(self.pid, self.tid)
+        t.join(5)
+        self.assertNotEqual(self._task()["status"], "terminée")
+        self.assertFalse(self._task().get("result"))
+
+    def test_prompt_echo_refused(self):
+        self.milo.mark_task_sent(self.pid, self.tid)
+        ext = self._ext([lambda c: {"ok": True, "result": c["prompt"][:600]}])
+        with self.assertRaisesRegex(ValueError, "bout du prompt"):
+            self.milo.edge_fetch_task(self.pid, self.tid)
+        ext.join(5)
+        self.assertNotEqual(self._task()["status"], "terminée")
+
+    def test_extension_last_block_stable_no_fallback(self):
+        root = Path(__file__).resolve().parent.parent
+        content = (root / "web/extension/content.js").read_text(encoding="utf-8")
+        self.assertIn("els[els.length - 1]", content)       # dernier bloc seulement
+        self.assertNotIn("slice(-3)", content)              # pas le plus long des 3
+        self.assertIn("!isStable", content)                 # stabilité obligatoire
+        self.assertIn("texte pas stable", content)
+        self.assertNotIn('querySelectorAll("p, pre, li")', content)  # aucun repli
+        self.assertIn("encore dans la zone de saisie", content)
+        self.assertNotIn(".click()", content)               # jamais d'envoi auto
+        background = (root / "web/extension/background.js").read_text(encoding="utf-8")
+        self.assertIn("target_profile_id !== cfg.profileId", background)
+        self.assertIn('command.action === "fetch"', background)
+
+    # ---------------------------------------------------------- agents WAX
+    def test_game_packs_url_required(self):
+        for action in ({"type": "game_packs"}, {"type": "game_packs", "url": ""},
+                       {"type": "open_page", "url": ""}):
+            with self.assertRaisesRegex(ValueError, "adresse"):
+                self.milo.create_agent("Packs WAX", {"kind": "interval",
+                                                     "interval_minutes": 60}, action)
+        self.assertEqual(self.milo.agents_view()["agents"], [])
+
+    def test_due_packs_never_auto_open_confirmation_bound_single_use(self):
+        agent = self.milo.create_agent(
+            "Packs WAX", {"kind": "interval", "interval_minutes": 60},
+            {"type": "game_packs", "url": "https://jeu.example/packs"})
+        agents = self.milo._agents(); agents[0]["next_run"] = 1
+        self.milo._save_agents(agents)
+        out = self.milo.run_due_agents(now=2000000000)
+        self.assertEqual(len(out), 1)
+        self.assertTrue(out[0]["awaiting_confirmation"])
+        self.assertEqual(out[0]["open_url"], "")  # rien ouvert tout seul
+        cid = out[0]["confirmation_id"]
+        self.assertTrue(cid)
+        # Mauvaise confirmation : rien ne s'ouvre, nouvelle demande.
+        out2 = self.milo.run_agent(agent["id"], confirm=True,
+                                   confirmation_id="mauvaise", now=2000000100)
+        self.assertEqual(out2["open_url"], "")
+        self.assertTrue(out2["awaiting_confirmation"])
+        self.assertNotEqual(out2["confirmation_id"], cid)
+        # Bonne confirmation : page ouverte, aucun diamant dépensé par Milo.
+        out3 = self.milo.run_agent(agent["id"], confirm=True,
+                                   confirmation_id=out2["confirmation_id"],
+                                   now=2000000200)
+        self.assertEqual(out3["open_url"], "https://jeu.example/packs")
+        self.assertIn("aucun diamant", out3["message"])
+        # Même confirmation réutilisée : refusée, rien ne se rouvre.
+        out4 = self.milo.run_agent(agent["id"], confirm=True,
+                                   confirmation_id=out2["confirmation_id"],
+                                   now=2000000300)
+        self.assertEqual(out4["open_url"], "")
+        self.assertTrue(out4["awaiting_confirmation"])
+
+    def test_confirmation_expired_and_other_agent(self):
+        a = self.milo.create_agent("Packs A", {"kind": "manual"},
+                                   {"type": "game_packs", "url": "https://jeu.example/a"})
+        b = self.milo.create_agent("Packs B", {"kind": "manual"},
+                                   {"type": "game_packs", "url": "https://jeu.example/b"})
+        out_a = self.milo.run_agent(a["id"], now=1000000)
+        # La confirmation de A ne confirme pas B.
+        out_b = self.milo.run_agent(b["id"], confirm=True,
+                                    confirmation_id=out_a["confirmation_id"],
+                                    now=1000010)
+        self.assertEqual(out_b["open_url"], "")
+        # Confirmation expirée (plus d'1 h) : Milo redemande, n'ouvre pas.
+        out = self.milo.run_agent(a["id"], confirm=True,
+                                  confirmation_id=out_a["confirmation_id"],
+                                  now=1000000 + 7200)
+        self.assertEqual(out["open_url"], "")
+        self.assertTrue(out["awaiting_confirmation"])
+        self.assertNotEqual(out["confirmation_id"], out_a["confirmation_id"])
+        # Pause : la demande en cours est annulée.
+        self.milo.set_agent_enabled(a["id"], False)
+        saved = [x for x in self.milo.agents_view()["agents"] if x["id"] == a["id"]][0]
+        self.assertFalse(saved["awaiting_confirmation"])
+        self.assertEqual(saved["confirmation_id"], "")
+
+    def test_legacy_packs_agent_without_url_or_flag_never_opens(self):
+        self.milo._save_agents([
+            {"id": "legacy1", "name": "Packs sans adresse", "enabled": True,
+             "schedule": {"kind": "interval", "interval_minutes": 60},
+             "action": {"type": "game_packs", "url": "", "irreversible": False},
+             "next_run": 1, "log": []},
+            {"id": "legacy2", "name": "Packs drapeau faux", "enabled": True,
+             "schedule": {"kind": "interval", "interval_minutes": 60},
+             "action": {"type": "game_packs", "url": "https://jeu.example/packs",
+                        "irreversible": False},
+             "next_run": 1, "log": []},
+        ])
+        out = self.milo.run_due_agents(now=2000000000)
+        self.assertEqual([o["open_url"] for o in out], ["", ""])
+        self.assertIn("adresse", out[0]["message"])
+        self.assertTrue(out[1]["awaiting_confirmation"])  # packs = toujours confirmation
+
+    # ---------------------------------------------------------- import ZIP
+    def _zip_project(self, entries, title="Projet ZIP"):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for name, data in entries:
+                z.writestr(name, data)
+        data = base64.b64encode(buf.getvalue()).decode()
+        return self.milo.import_project(
+            title=title, filename="projet.zip",
+            data_url=f"data:application/zip;base64,{data}")
+
+    def test_zip_duplicates_deep_paths_nothing_overwritten(self):
+        project = self._zip_project([
+            ("a/b/c/d/e/f/g.txt", "contenu G"),
+            ("a/b/c/d/e/f/h.txt", "contenu H"),
+            ("app.js", "premier"),
+            ("app.js", "deuxième"),
+            ("App.JS", "troisième"),
+            ("../evil.txt", "chemin piégé"),
+            ("node_modules/x.js", "ignore"),
+            ("index.html", "<!DOCTYPE html><html><body>Jeu</body></html>"),
+        ])
+        files = project["imported_files"]
+        self.assertIn("a/b/c/d/e/f/g.txt", files)
+        self.assertIn("a/b/c/d/e/f/h.txt", files)  # profondeur non tronquée
+        self.assertEqual(len(files), len(set(f.lower() for f in files)))
+        ws = self.milo.dir / project["id"] / "import"
+        contents = {(ws / f).read_text(encoding="utf-8") for f in files}
+        self.assertTrue({"premier", "deuxième", "troisième"} <= contents)
+        warnings = " ".join(project["import_warnings"])
+        self.assertIn("rien n'est écrasé", warnings)
+        self.assertIn("ignoré", warnings)
+        self.assertIn("simplifié", warnings)
+        etat = (self.milo.dir / project["id"] / "ETAT-DU-PROJET.md").read_text(encoding="utf-8")
+        self.assertIn("À savoir sur l'import", etat)
+
+    def test_zip_more_than_500_files_not_truncated(self):
+        project = self._zip_project(
+            [(f"src/fichier-{i}.txt", f"contenu {i}") for i in range(600)])
+        self.assertEqual(len(project["imported_files"]), 600)
+
+    def test_zip_too_big_refused_nothing_imported(self):
+        before = len(list(self.milo.dir.glob("*/project.json"))) \
+            if list(self.milo.dir.glob("*/project.json")) else \
+            len([p for p in self.milo.dir.iterdir() if p.is_dir()])
+        with self.assertRaisesRegex(ValueError, "trop gros.*rien importé|rien importé"):
+            self._zip_project([("gros.bin", b"0" * (11 * 1024 * 1024)),
+                               ("index.html", "<html></html>")])
+        after = len([p for p in self.milo.dir.iterdir() if p.is_dir()])
+        self.assertEqual(before, after)  # aucun projet partiel créé
+        # Nombre de fichiers et total : refus explicites aussi.
+        self.milo._IMPORT_MAX_FILES = 3
+        with self.assertRaisesRegex(ValueError, "Trop de fichiers"):
+            self._zip_project([(f"f{i}.txt", "x") for i in range(4)])
+        self.milo._IMPORT_MAX_FILES = 2000
+        self.milo._IMPORT_MAX_TOTAL_BYTES = 100
+        with self.assertRaisesRegex(ValueError, "trop gros"):
+            self._zip_project([("a.txt", "x" * 200)])
+
+    def test_import_context_sufficient_and_cuts_announced(self):
+        code = "// début\n" + ("ligne de code du jeu\n" * 350) + "// FIN_DU_CODE_IMPORTANT\n"
+        self.assertGreater(len(code), 6000)
+        project = self._zip_project([
+            ("README.md", "# Mon jeu\nTODO: finir le niveau 2"),
+            ("app.js", code),
+            ("index.html", "<!DOCTYPE html><html><body>Jeu</body></html>"),
+        ])
+        prompt = project["tasks"][0]["prompt"]
+        self.assertIn("FIN_DU_CODE_IMPORTANT", prompt)   # contexte non tronqué à 6000
+        self.assertIn("import/app.js", prompt)
+        self.assertIn("TODO", prompt)
+        self.assertGreater(len(project["import_context"]), 6000)
+        # Fichier plus gros que le contexte par fichier : coupure annoncée.
+        big = "x" * 20000 + "MARQUEUR_FIN"
+        project2 = self._zip_project([("gros.js", big)], title="Gros fichier")
+        self.assertIn("fichier coupé ici", project2["import_context"])
+        self.assertNotIn("MARQUEUR_FIN", project2["import_context"])
+
+
+class Milo1911RemainingAuditTest(unittest.TestCase):
+    """1.9.11 suite : aperçu rechargé, watchdog, pont verrouillé,
+    ZIP incohérent refusé avant écriture."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name)
+        self.milo = Milo(Settings(home / "settings.json"),
+                         SecretStore(home / "keys.json"),
+                         FakeBrain(FREE_MODELS), home)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_is_busy_when_project_running_or_edge_pending(self):
+        self.assertFalse(self.milo.is_busy())
+        self.milo._running.add("p1")
+        self.assertTrue(self.milo.is_busy())
+        self.milo._running.clear()
+        self.milo._edge_pending["c1"] = {}
+        self.assertTrue(self.milo.is_busy())
+
+    def test_remote_bind_locked_to_localhost(self):
+        from jarvis_core.milo import serve_remote
+        for bind in ("0.0.0.0", "192.168.1.10", "100.64.0.1"):
+            with self.assertRaisesRegex(ValueError, "127.0.0.1"):
+                serve_remote(self.milo, bind, 18766)
+
+    def test_preview_has_version_and_no_silent_truncation(self):
+        project = self.milo.create("Un petit site")
+        ws = self.milo._workspace(project["id"]) / "resultat"
+        ws.mkdir(parents=True, exist_ok=True)
+        page = "<!DOCTYPE html><html><body>" + "x" * 250000 + "</body></html>"
+        (ws / "index.html").write_text(page, encoding="utf-8")
+        sites = self.milo.html_previews(project, sign=lambda w: "sig")
+        self.assertTrue(sites[0]["final"])
+        self.assertEqual(len(sites[0]["content"]), len(page))  # pas coupé à 200000
+        self.assertFalse(sites[0]["truncated"])
+        self.assertIn("v=" + sites[0]["version"], sites[0]["url"])
+
+    def test_zip_file_and_folder_conflict_refused(self):
+        import io as _io, zipfile as _zf
+        buf = _io.BytesIO()
+        with _zf.ZipFile(buf, "w") as z:
+            z.writestr("a", "fichier")
+            z.writestr("a/b.txt", "dans le dossier a")
+        with self.assertRaisesRegex(ValueError, "à la fois un fichier et un dossier"):
+            self.milo._zip_files(buf.getvalue())

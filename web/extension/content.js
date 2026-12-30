@@ -48,19 +48,20 @@
     return null;
   };
   const lastVisibleText = (selectors) => {
-    // Bloc assistant complet : parmi les derniers blocs, le plus long.
-    // (ChatGPT peut afficher un fragment court après le vrai bloc, ou
-    // découper sa réponse : prendre aveuglément le dernier donnait un
-    // bout de 278 caractères au lieu de la proposition complète.)
+    // Dernier bloc assistant SEULEMENT : jamais un bloc plus ancien
+    // choisi parce qu'il est plus long (ce serait valider une ancienne
+    // réponse), jamais un mélange de blocs. Si le dernier bloc est un
+    // fragment trop court, Milo le refuse côté backend et Maxence
+    // réessaie ou colle la réponse lui-même.
     for (const sel of selectors || []) {
       const els = [...document.querySelectorAll(sel)].filter(visible);
       if (!els.length) continue;
-      const texts = els.slice(-3)
-        .map((e) => (e.innerText || "").trim()).filter(Boolean);
-      if (texts.length) return texts.reduce((a, b) => (b.length > a.length ? b : a));
+      const text = (els[els.length - 1].innerText || "").trim();
+      if (text) return text;
     }
     return "";
   };
+  const normText = (t) => String(t || "").replace(/\s+/g, " ").trim().toLowerCase();
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function fillComposer(provider, prompt) {
@@ -98,35 +99,45 @@
 
   async function readAnswer(provider, prompt) {
     const site = SITES[provider] || {};
+    // Le prompt est encore dans la zone de saisie = pas encore envoyé
+    // à la main : lire maintenant renverrait une ancienne réponse.
+    const composer = firstVisible(site.composer);
+    const composerText = composer
+      ? normText(composer.value !== undefined ? composer.value : composer.innerText || "")
+      : "";
+    const promptNorm = normText(prompt);
+    if (composerText.length > 40 && promptNorm
+        && (composerText === promptNorm || promptNorm.includes(composerText)
+            || composerText.includes(promptNorm.slice(0, 200)))) {
+      return { ok: false, message: "Le prompt est encore dans la zone de saisie : " +
+        "clique toi-même Envoyer dans la page de l'IA, attends sa réponse, puis " +
+        "clique « Récupérer le résultat dans Edge ». Milo ne lit pas une ancienne réponse." };
+    }
     // Attendre la vraie fin de génération : bouton Stop disparu ET texte
-    // stable entre deux lectures. Sinon on capture un fragment en cours.
-    let text = "", stable = 0;
+    // du dernier bloc assistant stable entre plusieurs lectures. La
+    // stabilité est OBLIGATOIRE : après le délai, un texte encore en
+    // train de changer n'est jamais accepté.
+    let text = "", stable = 0, isStable = false;
     const deadline = Date.now() + 12000;
     while (Date.now() < deadline) {
-      if (firstVisible(site.stop)) { stable = 0; await sleep(600); continue; }
+      if (firstVisible(site.stop)) { stable = 0; text = ""; await sleep(600); continue; }
       const now = lastVisibleText(site.answer);
-      if (now && now === text) { stable += 1; if (stable >= 2) break; }
+      if (now && now === text) { stable += 1; if (stable >= 2) { isStable = true; break; } }
       else { text = now; stable = 0; }
       await sleep(600);
     }
-    if (firstVisible(site.stop)) {
-      return { ok: false, message: "Réponse pas encore prête : l'IA est encore en train de répondre. " +
-        "Attends la fin, puis clique à nouveau « Récupérer le résultat dans Edge »." };
+    if (firstVisible(site.stop) || !isStable) {
+      return { ok: false, message: "Réponse pas encore prête : l'IA est encore en train " +
+        "de répondre (texte pas stable). Attends la fin, puis clique à nouveau " +
+        "« Récupérer le résultat dans Edge »." };
     }
-    if (!text) {
-      // Repli prudent : dernier bloc de texte substantiel de la zone principale,
-      // jamais tout l'historique ni les autres onglets.
-      const main = document.querySelector("main") || document.body;
-      const blocks = [...main.querySelectorAll("p, pre, li")]
-        .filter(visible).filter((e) => !e.closest('[contenteditable="true"], textarea, form'))
-        .map((e) => (e.innerText || "").trim())
-        .filter((t) => t.length > 40 && (!prompt || t !== prompt.trim()));
-      text = blocks.length ? blocks[blocks.length - 1] : "";
-    }
+    // Aucun repli sur les paragraphes de la page : ça renvoyait parfois
+    // un bout du prompt. Dernier bloc assistant, ou rien.
     text = (text || "").trim();
-    if (!text || (prompt && text === prompt.trim())) {
+    if (!text || (promptNorm && normText(text) === promptNorm)
+        || (promptNorm && promptNorm.includes(normText(text)))) {
       return { ok: false, message: "Réponse pas encore prête ou introuvable dans cet onglet : " +
-        "vérifiez que la réponse est affichée, ou collez-la vous-même dans Milo." };
+        "vérifiez que la réponse de l'IA est affichée, ou collez-la vous-même dans Milo." };
     }
     // Plafond énorme aligné sur Milo (1 000 000 de caractères, jamais
     // atteint en usage normal) : au-delà, on le dit (truncated) au lieu
