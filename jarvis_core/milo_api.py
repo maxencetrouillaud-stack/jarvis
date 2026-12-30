@@ -176,7 +176,8 @@ def handle(app, method, path, q, body):
             raise Bad(400, str(e)) from None
         return milo.project_detail(pid, sign=sign)
     # Agents planifiés : création, pause, suppression, exécution. Une action
-    # irréversible (packs, dépense dans un jeu) exige confirm=true explicite,
+    # irréversible (packs) exige confirm=true + l'identifiant de la
+    # demande de confirmation précise créée pour cet agent,
     # et même alors Milo ouvre seulement la page : Maxence clique lui-même.
     if path == "/api/milo/agents" and method == "GET":
         return milo.agents_view()
@@ -199,7 +200,8 @@ def handle(app, method, path, q, body):
             elif action == "delete":
                 milo.delete_agent(agent_id)
             elif action == "run":
-                return milo.run_agent(agent_id, confirm=bool(b.get("confirm")))
+                return milo.run_agent(agent_id, confirm=bool(b.get("confirm")),
+                                      confirmation_id=str(b.get("confirmation_id") or ""))
         except ValueError as e:
             raise Bad(400, str(e)) from None
         return milo.agents_view()

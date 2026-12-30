@@ -711,6 +711,9 @@ class Milo:
         self._edge_cond = threading.Condition()
         self._edge_queue = []
         self._edge_results = {}
+        # Commandes en attente de réponse : id -> profil/compte destinataire.
+        # Une réponse venue d'un autre profil Edge ne valide jamais la tâche.
+        self._edge_pending = {}
         self._edge_last_seen = 0.0
         self._edge_waiting = 0
         # 1.9.6 : un profil Edge = une instance de l'extension (id + nom
@@ -737,9 +740,15 @@ class Milo:
     _PAUSE_NAMES = {"anthropic": r"claude", "openai": r"chatgpt|chat gpt",
                     "gemini": r"gemini", "qwen": r"qwen"}
 
+    _PAUSE_ALIASES = {"anthropic": "anthropic", "claude": "anthropic",
+                      "openai": "openai", "chatgpt": "openai", "gpt": "openai",
+                      "gemini": "gemini", "qwen": "qwen",
+                      "ollama": "ollama", "local": "ollama"}
+
     def paused_providers(self, idea=""):
-        paused = {str(p) for p in (self.settings.get("milo_paused_providers") or [])
-                  if str(p) in PROVIDER_LABELS}
+        paused = {self._PAUSE_ALIASES[str(p).strip().lower()]
+                  for p in (self.settings.get("milo_paused_providers") or [])
+                  if str(p).strip().lower() in self._PAUSE_ALIASES}
         text = (idea or "").lower()
         for pid, name in self._PAUSE_NAMES.items():
             if re.search(rf"\b(sans|pas de|plus de|aucun|enlever|enlève|enleve|retirer|retire|"
@@ -910,8 +919,6 @@ class Milo:
         reste toujours là, renommable, jamais supprimable par erreur.
         """
         profiles = {p["id"]: p for p in self._edge_profile_view()}
-        any_connected = any(p["connected"] for p in profiles.values()) or \
-            (time.time() - self._edge_last_seen) < 25 or self._edge_waiting > 0
         accounts, seen = [], set()
         for page in DEFAULT_AI_PAGES:
             pid = page["provider"]
@@ -942,6 +949,13 @@ class Milo:
             else:
                 seen.add(aid)
                 accounts.append(entry)
+        # Profil déjà relié à un AUTRE compte de la même IA : il ne peut
+        # jamais servir pour ce compte-ci (le principal ne part pas dans
+        # le profil du secondaire, ni l'inverse).
+        linked = {}
+        for acc in accounts:
+            if acc["profile_id"]:
+                linked.setdefault(acc["provider"], {})[acc["profile_id"]] = acc["id"]
         for acc in accounts:
             prof = profiles.get(acc["profile_id"]) if acc["profile_id"] else None
             acc["profile_label"] = prof["label"] if prof else ""
@@ -954,9 +968,27 @@ class Milo:
                 acc["connected"] = False
                 acc["state_label"] = "profil Edge pas encore vu : ouvre ce profil Edge avec l'extension Milo"
             elif acc["is_default"]:
-                acc["connected"] = any_connected
-                acc["state_label"] = ("connecté (profil Edge habituel)" if any_connected
-                                      else "profil Edge habituel non appairé ou Edge fermé")
+                # Principal pas encore relié à un profil précis : on ne le
+                # dit connecté que si UN seul profil éligible est ouvert.
+                # Plusieurs profils ouverts (ou seulement celui du
+                # secondaire) = ambigu : Milo refuse plutôt que deviner.
+                eligible = [pr for pr in profiles.values() if pr["connected"]
+                            and linked.get(acc["provider"], {}).get(pr["id"], acc["id"]) == acc["id"]]
+                if len(eligible) == 1:
+                    acc["connected"] = True
+                    acc["state_label"] = (f"connecté (profil Edge « {eligible[0]['label']} » ; "
+                                          "relie ce compte à ce profil pour verrouiller)")
+                elif len(eligible) > 1:
+                    acc["connected"] = False
+                    acc["state_label"] = ("plusieurs profils Edge ouverts : relie ce compte à son "
+                                          "profil Edge ci-dessus, sinon Milo ne sait pas où envoyer")
+                elif any(pr["connected"] for pr in profiles.values()):
+                    acc["connected"] = False
+                    acc["state_label"] = ("le profil Edge ouvert est celui d'un autre compte : "
+                                          "ouvre le profil de ce compte ou relie-le ci-dessus")
+                else:
+                    acc["connected"] = False
+                    acc["state_label"] = "profil Edge habituel non appairé ou Edge fermé"
             else:
                 acc["connected"] = False
                 acc["state_label"] = "pas encore relié à un profil Edge"
@@ -1025,6 +1057,48 @@ class Milo:
                                  "ou utilise le copier/coller.")
             return acc
         return next((a for a in accounts if a["is_default"]), accounts[0] if accounts else None)
+
+    def _resolve_target_profile(self, provider, account):
+        """Profil Edge destinataire d'une commande, sans deviner.
+
+        Compte relié -> son profil. Compte principal non relié -> le seul
+        profil connecté qui n'est pas relié à un autre compte de la même
+        IA ; s'il y en a plusieurs, ou seulement celui du secondaire, on
+        refuse en français simple plutôt qu'envoyer au mauvais compte.
+        Aucun profil connecté -> "" (l'appelant donne l'erreur habituelle).
+        """
+        if not account:
+            return ""
+        if account.get("profile_id"):
+            return account["profile_id"]
+        if not account.get("is_default"):
+            raise ValueError(f"« {account['label']} » n'est pas encore relié à un profil Edge : "
+                             "ouvre ce profil Edge avec l'extension Milo appairée, puis dans Milo "
+                             "Navigateur → Pages IA, relie ce compte à ce profil. "
+                             "Ou choisis le compte principal, ou utilise le copier/coller.")
+        linked = {a["profile_id"]: a["id"] for a in self.ai_accounts()
+                  if a["provider"] == provider and a.get("profile_id")}
+        profiles = self._edge_profile_view()
+        eligible = [pr for pr in profiles if pr["connected"]
+                    and linked.get(pr["id"], account["id"]) == account["id"]]
+        if len(eligible) == 1:
+            return eligible[0]["id"]
+        if len(eligible) > 1:
+            raise ValueError(
+                f"Plusieurs profils Edge sont ouverts et « {account['label']} » n'est pas "
+                "relié au sien : dans Milo, Navigateur → Pages IA, relie ce compte à son "
+                "profil Edge, puis réessaie. Milo n'envoie rien au hasard dans un autre compte.")
+        if not profiles and (time.time() - self._edge_last_seen) < 25:
+            raise ValueError(
+                "L'extension Edge répond sans dire quel profil elle est (ancienne version ?) : "
+                "dans Edge, page des extensions, clique le bouton recharger de l'extension "
+                "« Milo — connecteur Edge », puis réessaie. Rien n'a été envoyé.")
+        if any(pr["connected"] for pr in profiles):
+            raise ValueError(
+                f"Le profil Edge ouvert n'est pas celui de « {account['label']} » (c'est celui "
+                "d'un autre compte) : ouvre le profil Edge de ce compte, ou relie ce compte "
+                "à son profil dans Navigateur → Pages IA. Rien n'a été envoyé.")
+        return ""
 
     def _page_candidates(self, task_type, learned, difficulty="moyenne", edge_active=False,
                          excluded=frozenset()):
@@ -1097,6 +1171,8 @@ class Milo:
                     " Envoi manuel via sa page IA : Milo prépare le prompt, "
                     "vous envoyez, coût API 0.")
             task["manual_status"] = "à envoyer"
+            task["edge_sent_confirmed_at"] = None
+            task["edge_filled_at"] = None
             if not str(task.get("status", "")).startswith("terminée"):
                 task["status"] = "à envoyer"
         else:
@@ -1115,6 +1191,54 @@ class Milo:
             raise ValueError("Tâche introuvable.")
         return task
 
+    def _project_paused(self, project):
+        """IA en pause pour ce projet, revérifiées maintenant : réglage
+        global actuel + pause propre au projet (ex. « sans Claude »)."""
+        paused = self.paused_providers()
+        for raw in (project or {}).get("paused_providers") or []:
+            pid = self._PAUSE_ALIASES.get(str(raw).strip().lower())
+            if pid:
+                paused.add(pid)
+        return paused
+
+    def _check_edge_task_ready(self, project, task, action="envoyer", edge=True):
+        """Verrou backend avant « Envoyer dans Edge » / « Récupérer le
+        résultat dans Edge » (et le secours préparer/marquer envoyé).
+
+        Revérifié au moment du clic, pas seulement à la planification :
+        - l'IA de la tâche n'est pas en pause (réglage actuel + projet) ;
+        - en mode gratuit, les pages Edge sont toujours autorisées
+          (Edge seulement : le secours copier/coller reste possible) ;
+        - toutes les tâches dont elle dépend sont terminées, sinon le
+          prompt partirait sans leurs résultats.
+        Rien n'est envoyé ni récupéré si le verrou refuse."""
+        provider = task.get("provider") or ""
+        label = PROVIDER_LABELS.get(provider, provider or "Cette IA")
+        if provider in self._project_paused(project):
+            raise ValueError(
+                f"{label} est en pause : Milo n'envoie rien à {label} et ne "
+                f"récupère rien chez elle. Réactive {label} dans Modèles si tu "
+                "veux, ou choisis une autre IA pour cette tâche. "
+                "Rien n'a été envoyé.")
+        if edge and self.free_mode() and not self.edge_pages_setting():
+            raise ValueError(
+                "Mode gratuit actif et pages Edge désactivées dans les réglages : "
+                "Milo n'envoie rien dans Edge. Réactive « Utiliser les pages Edge "
+                "en mode gratuit » dans Modèles, ou utilise le copier/coller. "
+                "Rien n'a été envoyé.")
+        by_id = {t["id"]: t for t in project.get("tasks") or []}
+        waiting = []
+        for dep_id in task.get("depends_on") or []:
+            dep = by_id.get(dep_id)
+            if dep is None or not str(dep.get("status", "")).startswith("terminée"):
+                waiting.append(f"« {dep['title']} »" if dep else f"« {dep_id} »")
+        if waiting:
+            verb = "récupérer le résultat" if action == "récupérer" else "envoyer cette tâche"
+            raise ValueError(
+                f"Pas encore : cette tâche attend d'abord {', '.join(waiting)}. "
+                f"Termine d'abord ces tâches, puis clique à nouveau pour {verb} "
+                "dans Edge. Rien n'a été envoyé.")
+
     def set_task_channel(self, pid, task_id, channel, provider=""):
         """Choix par tâche : API ou page IA, quand les deux existent."""
         if channel not in ("api", "page"):
@@ -1125,7 +1249,20 @@ class Milo:
         task = self._find_task(project, task_id)
         if str(task.get("status", "")).startswith("terminée"):
             raise ValueError("Cette tâche est déjà terminée.")
-        cands = [c for c in task.get("candidates") or [] if c.get("channel", "api") == channel]
+        paused = self._project_paused(project)
+        if provider and provider in paused:
+            label = PROVIDER_LABELS.get(provider, provider)
+            raise ValueError(f"{label} est en pause : aucune tâche pour elle, "
+                             "ni API ni Page Edge. Réactive-la dans Modèles "
+                             "ou choisis une autre IA.")
+        cands = [c for c in task.get("candidates") or []
+                 if c.get("channel", "api") == channel
+                 and c.get("provider") not in paused]
+        if channel == "api" and self.free_mode():
+            # Ancien plan payant : en mode gratuit, l'API ne peut être
+            # que locale/gratuite (la Page Edge reste l'abonnement).
+            cands = [c for c in cands
+                     if free_models(c.get("provider"), [c.get("model") or ""])]
         if provider:
             cands = [c for c in cands if c.get("provider") == provider] or cands
         if not cands:
@@ -1152,6 +1289,9 @@ class Milo:
         task = self._find_task(project, task_id)
         if task.get("channel") != "page":
             raise ValueError("Cette tâche est en canal API : basculez-la en page IA d'abord.")
+        self._check_edge_task_ready(project, task,
+                                    "récupérer" if fetch else "envoyer",
+                                    edge=False)
         task["prompt"] = self._task_prompt(project, task)
         if not fetch and task.get("manual_status") not in (
                 "envoyée, en attente du résultat", "résultat reçu",
@@ -1174,14 +1314,25 @@ class Milo:
                             "puis envoyez vous-même si vous êtes d'accord.")}
 
     def mark_task_sent(self, pid, task_id):
+        """« J'ai cliqué Envoyer dans Edge » : confirmation explicite de
+        Maxence que le prompt a bien été envoyé à la main. C'est elle qui
+        débloque « Récupérer le résultat dans Edge » : avant, Milo refuse
+        de lire Edge, pour ne jamais valider une ancienne réponse."""
         project = self.get(pid)
         if not project:
             raise ValueError("Projet Milo introuvable.")
         task = self._find_task(project, task_id)
         if task.get("channel") != "page":
             raise ValueError("Cette tâche est en canal API.")
+        self._check_edge_task_ready(project, task, "envoyer", edge=False)
+        if str(task.get("status", "")).startswith("terminée"):
+            raise ValueError("Cette tâche est déjà terminée.")
         task["manual_status"] = "envoyée, en attente du résultat"
         task["status"] = "envoyée, en attente du résultat"
+        task["edge_sent_confirmed_at"] = time.time()
+        if not task.get("edge_prompt_hash"):
+            prompt = task.get("prompt") or self._task_prompt(project, task)
+            task["edge_prompt_hash"] = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
         project["status"] = "en attente d'envoi manuel"
         self._save(project)
         return project
@@ -1209,6 +1360,7 @@ class Milo:
                 "courte ou en plusieurs morceaux, puis réessaie.")
         task["result"] = result
         task["status"] = "terminée"
+        task["completed_at"] = time.time()  # la plus récente gagne à l'assemblage
         task["manual_status"] = "résultat reçu"
         task["cost_usd"] = 0.0
         task["error"] = ""
@@ -1251,11 +1403,15 @@ class Milo:
         if not (task.get("result") or "").strip():
             raise ValueError("Cette tâche n'a pas encore de résultat à supprimer.")
         task["result"] = ""
+        task["completed_at"] = None
         task["error"] = ""
         task["feedback"] = ""
         task["edge_tab_id"] = None
         task["edge_tab_url"] = ""
         task["edge_profile_id"] = ""
+        task["edge_sent_confirmed_at"] = None
+        task["edge_filled_at"] = None
+        task["edge_prompt_hash"] = ""
         if task.get("channel") == "page":
             task["status"] = "à envoyer"
             task["manual_status"] = "à envoyer"
@@ -1291,13 +1447,14 @@ class Milo:
         while problems and attempts < 2:
             attempts += 1
             model = ""
-            try:
-                for ref in self.brain.available():
-                    if ref.startswith("ollama:"):
-                        model = ref
-                        break
-            except Exception:
-                model = ""
+            if "ollama" not in self.paused_providers():
+                try:
+                    for ref in self.brain.available():
+                        if ref.startswith("ollama:"):
+                            model = ref
+                            break
+                except Exception:
+                    model = ""
             if not model:
                 break
             prompt = ("Corrige ce code HTML pour qu'il se lance dans l'aperçu. "
@@ -1395,7 +1552,8 @@ class Milo:
                         "(<!DOCTYPE html>…</html>), CSS et JavaScript intégrés, "
                         "aucune ressource réseau hors cdnjs/jsDelivr/unpkg.\n\n"
                         f"Code à corriger :\n{code}"),
-            "depends_on": [], "result": "", "error": "", "feedback": "",
+            "depends_on": [], "result": "", "completed_at": None,
+            "error": "", "feedback": "",
             "attempts": [], "cost_usd": 0.0,
             "edge_tab_id": None, "edge_tab_url": "", "edge_profile_id": "",
             "why": f"Réparation → {PROVIDER_LABELS.get(base['provider'], base['provider'])} : "
@@ -1428,6 +1586,14 @@ class Milo:
         "gemini": ("gemini.google.com", "Gemini"),
         "qwen": ("chat.qwen.ai", "Qwen"),
     }
+
+    def is_busy(self):
+        """Un travail est en cours (projet, commande Edge en attente) :
+        le watchdog ne doit pas arrêter Milo fenêtre fermée."""
+        with self._edge_cond:
+            if self._edge_queue or self._edge_pending:
+                return True
+        return bool(self._running)
 
     def edge_token(self, create=False, regenerate=False):
         """Jeton d'appairage de l'extension Edge, dans le coffre de clés
@@ -1483,10 +1649,10 @@ class Milo:
     def edge_poll(self, wait=20, profile_id="", profile_label=""):
         """Longue attente de l'extension d'UN profil Edge.
 
-        Ne renvoie qu'une commande adressée à ce profil (ou sans profil
-        précis, pour l'ancien fonctionnement à un seul profil) : le compte
-        secondaire ne peut jamais être pris par le profil principal, ni
-        l'inverse. Marque ce profil comme connecté."""
+        Ne renvoie qu'une commande adressée exactement à ce profil :
+        une commande pour le compte principal ne part jamais dans le
+        profil du secondaire, ni l'inverse, et un poll sans identité de
+        profil ne reçoit rien. Marque ce profil comme connecté."""
         wait = max(0.0, min(25.0, float(wait or 0)))
         deadline = time.time() + wait
         with self._edge_cond:
@@ -1499,7 +1665,7 @@ class Milo:
                     self._edge_queue = [c for c in self._edge_queue if c["expires"] > now]
                     for i, command in enumerate(self._edge_queue):
                         target = command.get("target_profile_id") or ""
-                        if not target or (pid and target == pid):
+                        if target and pid and target == pid:
                             return self._edge_queue.pop(i)
                     left = deadline - now
                     if left <= 0:
@@ -1516,11 +1682,27 @@ class Milo:
 
     def edge_result(self, command_id, payload):
         payload = payload if isinstance(payload, dict) else {}
+        with self._edge_cond:
+            pending = self._edge_pending.get(str(command_id))
+        if pending is None:
+            # Réponse à une commande inconnue/expirée : ignorée, elle ne
+            # peut valider aucune tâche.
+            return {"ok": False, "message": "Commande Edge inconnue ou expirée : réponse ignorée."}
+        got_profile = self._clean_profile_id(payload.get("profile_id"))
+        if got_profile != (pending.get("target_profile_id") or ""):
+            payload = {"ok": False,
+                       "message": "Réponse reçue depuis un autre profil Edge que celui du "
+                                  "compte demandé : Milo ne l'utilise pas. Vérifie que le bon "
+                                  "profil Edge est ouvert, puis réessaie.",
+                       "profile_id": got_profile,
+                       "profile_label": str(payload.get("profile_label") or "")[:60]}
         raw_result = str(payload.get("result") or "")
         result = {"ok": bool(payload.get("ok")),
                   "message": str(payload.get("message") or "")[:500],
                   "result": raw_result,
-                  "result_chars": len(raw_result),
+                  "result_chars": max(len(raw_result),
+                                      int(payload.get("result_chars") or 0)
+                                      if str(payload.get("result_chars") or "").isdigit() else 0),
                   "truncated": bool(payload.get("truncated"))
                   or len(raw_result) > RESULT_MAX_CHARS,
                   "tab_url": str(payload.get("tab_url") or "")[:500],
@@ -1545,9 +1727,24 @@ class Milo:
         if provider not in self.EDGE_SITES:
             raise ValueError("Le connecteur Edge connaît Gemini, ChatGPT, Claude et Qwen ; "
                              "pour cette IA, utilisez le copier/coller.")
+        # Pause et dépendances revérifiées au moment du clic Envoyer /
+        # Récupérer, avant même de regarder le jeton ou la file Edge :
+        # aucune commande n'est créée si la tâche n'est pas prête.
+        self._check_edge_task_ready(project, task,
+                                    "récupérer" if action == "fetch" else "envoyer")
         if not self.edge_token():
             raise ValueError("Connecteur Edge non installé : installez l'extension Milo dans "
                              "Edge et appairez-la depuis Pages IA, ou utilisez le copier/coller.")
+        # Récupération interdite avant l'envoi manuel confirmé : sans le
+        # clic « J'ai cliqué Envoyer dans Edge » de Maxence, Milo ne lit
+        # même pas Edge, pour ne jamais valider une ancienne réponse.
+        if action == "fetch" and not task.get("edge_sent_confirmed_at"):
+            raise ValueError(
+                "Pas encore envoyé : Milo ne récupère rien avant ton envoi manuel, "
+                "sinon il risquerait de valider une ancienne réponse. Clique d'abord "
+                "« Envoyer dans Edge », envoie toi-même le prompt dans la page de l'IA, "
+                "puis clique « J'ai cliqué Envoyer dans Edge » dans Milo, et seulement "
+                "ensuite « Récupérer le résultat dans Edge ».")
         # Compte choisi par Maxence (défaut : principal). Pour récupérer, on
         # relit le profil où le prompt a été rempli, jamais un autre compte.
         if action == "fetch" and task.get("edge_profile_id"):
@@ -1559,7 +1756,10 @@ class Milo:
                                  "ou colle la réponse toi-même dans Milo.")
         else:
             account = self._resolve_account(provider, account_id or task.get("account_id") or "")
-            target_profile = account["profile_id"] if account else ""
+            target_profile = self._resolve_target_profile(provider, account)
+        if not target_profile:
+            raise ValueError("Connecteur Edge non appairé ou Edge fermé : ouvrez Edge, vérifiez "
+                             "l'extension Milo (jeton collé), ou utilisez le copier/coller.")
         if account and not account["is_default"] and not target_profile:
             raise ValueError(f"« {account['label']} » n'est pas encore relié à un profil Edge : "
                              "ouvre ce profil Edge avec l'extension Milo appairée, puis dans Milo "
@@ -1571,33 +1771,42 @@ class Milo:
                              "ouvre ce profil Edge (icône profil en haut d'Edge), vérifie l'extension "
                              "Milo appairée dans ce profil, puis réessaie. Ou choisis l'autre compte, "
                              "ou utilise le copier/coller.")
-        status = self.edge_status()
-        if not target_profile and not status["connected"]:
-            raise ValueError("Connecteur Edge non appairé ou Edge fermé : ouvrez Edge, vérifiez "
-                             "l'extension Milo (jeton collé), ou utilisez le copier/coller.")
         prep = self.prepare_task(pid, task_id, fetch=(action == "fetch"))
         command = {"id": uuid.uuid4().hex, "action": action, "provider": provider,
                    "label": self.EDGE_SITES[provider][1], "host": self.EDGE_SITES[provider][0],
                    "page_url": prep["page_url"], "project_id": pid, "task_id": task_id,
-                   "prompt": prep["prompt"] if action == "fill" else prep["prompt"],
+                   "prompt": prep["prompt"],
                    "tab_url": task.get("edge_tab_url", ""), "tab_id": task.get("edge_tab_id"),
                    "account_id": account["id"] if account else "",
                    "account_label": account["label"] if account else "",
                    "target_profile_id": target_profile,
                    "expires": time.time() + timeout}
         with self._edge_cond:
+            self._edge_pending[command["id"]] = {
+                "target_profile_id": target_profile,
+                "account_id": command["account_id"], "action": action}
             self._edge_queue.append(command)
             self._edge_cond.notify_all()
             deadline = time.time() + timeout
-            while command["id"] not in self._edge_results:
-                left = deadline - time.time()
-                if left <= 0:
-                    self._edge_queue = [c for c in self._edge_queue if c["id"] != command["id"]]
-                    raise ValueError("L'extension Edge n'a pas répondu à temps : vérifiez que le bon "
-                                     "profil Edge est ouvert avec l'onglet de l'IA (mauvais profil ?), "
-                                     "ou utilisez le copier/coller.")
-                self._edge_cond.wait(min(left, 5))
-            return self._edge_results.pop(command["id"]), prep, account
+            try:
+                while command["id"] not in self._edge_results:
+                    left = deadline - time.time()
+                    if left <= 0:
+                        self._edge_queue = [c for c in self._edge_queue if c["id"] != command["id"]]
+                        raise ValueError("L'extension Edge n'a pas répondu à temps : vérifiez que le bon "
+                                         "profil Edge est ouvert avec l'onglet de l'IA (mauvais profil ?), "
+                                         "ou utilisez le copier/coller.")
+                    self._edge_cond.wait(min(left, 5))
+                out = self._edge_results.pop(command["id"])
+            finally:
+                self._edge_pending.pop(command["id"], None)
+        # Ceinture et bretelles : la réponse doit venir du profil visé.
+        if out.get("profile_id") and out["profile_id"] != target_profile:
+            raise ValueError("Réponse reçue depuis un autre profil Edge que celui du compte "
+                             "demandé : Milo ne l'utilise pas. Vérifie le profil Edge ouvert, "
+                             "puis réessaie.")
+        out["target_profile_id"] = target_profile
+        return out, prep, account
 
     def edge_send_task(self, pid, task_id, account_id=""):
         """« Envoyer dans Edge » : remplit le prompt dans l'onglet de l'IA.
@@ -1611,12 +1820,17 @@ class Milo:
         task = self._find_task(project, task_id)
         task["manual_status"] = "en attente de ton clic Envoyer dans Edge"
         task["status"] = "en attente de ton clic Envoyer dans Edge"
+        # Rempli n'est pas envoyé : toute ancienne confirmation tombe,
+        # la récupération restera bloquée jusqu'au nouvel envoi manuel.
+        task["edge_sent_confirmed_at"] = None
+        task["edge_filled_at"] = time.time()
+        task["edge_prompt_hash"] = hashlib.sha256(prep["prompt"].encode("utf-8")).hexdigest()
         task["edge_tab_url"] = out.get("tab_url") or task.get("edge_tab_url", "")
         task["edge_tab_id"] = out.get("tab_id")
         if account:
             task["account_id"] = account["id"]
             task["account_label"] = account["label"]
-        task["edge_profile_id"] = out.get("profile_id") or (account["profile_id"] if account else "")
+        task["edge_profile_id"] = out.get("target_profile_id") or out.get("profile_id") or ""
         task["edge_profile_label"] = out.get("profile_label") or ""
         task["error"] = ""
         project["status"] = "en attente d'envoi manuel"
@@ -1627,8 +1841,9 @@ class Milo:
                 "account_label": task.get("account_label", ""),
                 "message": "Prompt rempli dans Edge (" + (task.get("account_label") or prep["label"]) + ") : "
                            "en attente de ton clic Envoyer dans Edge. Relis-le, cliquez vous-même Envoyer "
-                           "dans la page de l'IA, attends la réponse, puis "
-                           "reviens dans Milo et clique « Récupérer le résultat dans Edge »."}
+                           "dans la page de l'IA, puis reviens dans Milo et clique "
+                           "« J'ai cliqué Envoyer dans Edge » : seulement après, Milo pourra "
+                           "récupérer le résultat."}
 
     def edge_fetch_task(self, pid, task_id, account_id=""):
         """« Récupérer le résultat dans Edge » : lit la dernière réponse visible dans
@@ -1640,12 +1855,19 @@ class Milo:
         # de la proposition complète) : on refuse plutôt que terminer la
         # tâche avec un bout. Une vraie réponse courte peut toujours être
         # collée à la main dans Milo.
+        # Jamais valider le prompt lui-même ni un bout du prompt renvoyé
+        # par un repli de lecture : ce n'est pas une réponse de l'IA.
+        norm = lambda t: re.sub(r"\s+", " ", (t or "")).strip().lower()
+        prompt_norm, result_norm = norm(prep["prompt"]), norm(result)
+        prompt_echo = bool(out["ok"]) and bool(result_norm) and result_norm in prompt_norm
         fragment = bool(out["ok"]) and 0 < len(result) < 350
         too_long = bool(out["ok"]) and (out.get("truncated")
                                         or len(result) > RESULT_MAX_CHARS)
-        if not out["ok"] or not result or fragment or too_long:
+        if not out["ok"] or not result or fragment or too_long or prompt_echo:
             project = self.get(pid)
             task = self._find_task(project, task_id)
+            # L'envoi manuel reste confirmé : on peut réessayer la lecture
+            # quand la réponse sera prête, sans repasser par l'envoi.
             task["manual_status"] = "clique Récupérer le résultat"
             task["status"] = "clique Récupérer le résultat"
             message = out["message"] or ""
@@ -1655,6 +1877,12 @@ class Milo:
                            "valide pas comme complète. Demande à l'IA une version "
                            "plus courte ou en plusieurs morceaux, puis clique à "
                            "nouveau « Récupérer le résultat dans Edge », ou colle "
+                           "la réponse toi-même dans Milo.")
+            elif prompt_echo:
+                message = ("Ce que Milo a lu dans Edge, c'est le prompt (ou un bout du prompt), "
+                           "pas une réponse de l'IA : rien n'est validé. Vérifie que tu as bien "
+                           "cliqué Envoyer dans la page de l'IA et que sa réponse est affichée, "
+                           "puis clique à nouveau « Récupérer le résultat dans Edge », ou colle "
                            "la réponse toi-même dans Milo.")
             elif fragment:
                 message = (f"Réponse pas encore prête ou fragment trop court "
@@ -1700,15 +1928,35 @@ class Milo:
     # Aucune lecture automatique du compte Claude.
     _IMPORT_SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
 
+    # Limites d'import : au-delà, Milo REFUSE tout l'import en le disant,
+    # au lieu d'importer un bout du projet en silence.
+    _IMPORT_MAX_FILES = 2000
+    _IMPORT_MAX_FILE_BYTES = 10 * 1024 * 1024
+    _IMPORT_MAX_TOTAL_BYTES = 50 * 1024 * 1024
+    # Contexte projet transmis aux IA : assez large pour continuer du
+    # vrai code, avec coupures annoncées dans le contexte lui-même.
+    _IMPORT_CONTEXT_CHARS = 30000
+    _IMPORT_CONTEXT_PER_FILE = 12000
+
     def _safe_relpath(self, name):
         parts = [p for p in str(name or "").replace("\\", "/").split("/")
                  if p not in ("", ".", "..")]
         if not parts or any(p in self._IMPORT_SKIP_DIRS for p in parts):
             return None
         clean = [re.sub(r"[^\w.\- ]+", "-", p).strip() or "fichier" for p in parts]
-        return "/".join(clean[:6])
+        # Profondeur conservée entière : tronquer le chemin faisait que
+        # deux fichiers profonds différents s'écrasaient l'un l'autre.
+        return "/".join(clean)
 
     def _zip_files(self, data):
+        """Lit un ZIP sans rien tronquer ni écraser en silence.
+
+        Renvoie (fichiers, avertissements en français simple). Trop de
+        fichiers / fichier trop gros / total trop gros / fichier illisible
+        dans le ZIP = refus de tout l'import, avec l'explication. Dossiers
+        ignorés volontairement (node_modules, .git…) et fichiers renommés
+        pour éviter un écrasement = avertissements explicites.
+        """
         try:
             zf = zipfile.ZipFile(io.BytesIO(data))
         except zipfile.BadZipFile:
@@ -1716,25 +1964,96 @@ class Milo:
         infos = [i for i in zf.infolist() if not i.is_dir()]
         # Dossier racine unique (export GitHub) : on l'enlève.
         roots = {i.filename.replace("\\", "/").split("/")[0] for i in infos}
-        strip = (list(roots)[0] + "/") if len(roots) == 1 and len(infos) > 1 else ""
-        files, total = [], 0
-        for info in infos[:500]:
+        root = list(roots)[0] if len(roots) == 1 else ""
+        strip = (root + "/") if root and len(infos) > 1 and all(
+            i.filename.replace("\\", "/").startswith(root + "/") for i in infos) else ""
+        files, warnings, skipped, seen = [], [], [], {}
+        total = 0
+        for info in infos:
             name = info.filename.replace("\\", "/")
             if strip and name.startswith(strip):
                 name = name[len(strip):]
+            parts = [x for x in name.split("/") if x not in ("", ".")]
+            if any(x in self._IMPORT_SKIP_DIRS for x in parts):
+                skipped.append(name)
+                continue
             rel = self._safe_relpath(name)
-            if not rel or info.file_size > 10 * 1024 * 1024:
+            if not rel:
+                skipped.append(name)
                 continue
+            if len(rel) > 240:
+                raise ValueError(
+                    f"Chemin trop long dans le ZIP : « {name[:120]} ». Milo n'a rien "
+                    "importé, pour ne pas risquer un fichier coupé ou écrasé. "
+                    "Raccourcis les noms de dossiers, puis réessaie.")
+            if info.file_size > self._IMPORT_MAX_FILE_BYTES:
+                raise ValueError(
+                    f"Fichier trop gros dans le ZIP : « {name} » fait "
+                    f"{info.file_size // (1024 * 1024)} Mo (maximum "
+                    f"{self._IMPORT_MAX_FILE_BYTES // (1024 * 1024)} Mo par fichier). "
+                    "Milo n'a rien importé plutôt que d'importer un projet incomplet "
+                    "sans le dire. Retire ou réduis ce fichier, puis réessaie.")
             total += info.file_size
-            if total > 50 * 1024 * 1024:
-                break
+            if total > self._IMPORT_MAX_TOTAL_BYTES:
+                raise ValueError(
+                    "ZIP trop gros une fois décompressé (plus de "
+                    f"{self._IMPORT_MAX_TOTAL_BYTES // (1024 * 1024)} Mo). Milo n'a rien "
+                    "importé plutôt que d'en prendre seulement un bout sans le dire. "
+                    "Retire les gros fichiers ou découpe le projet, puis réessaie.")
+            if len(files) >= self._IMPORT_MAX_FILES:
+                raise ValueError(
+                    f"Trop de fichiers dans le ZIP (plus de {self._IMPORT_MAX_FILES}). "
+                    "Milo n'a rien importé plutôt que d'en oublier une partie sans le "
+                    "dire. Retire les dossiers inutiles (node_modules est déjà ignoré), "
+                    "puis réessaie.")
             try:
-                files.append((rel, zf.read(info)))
+                content = zf.read(info)
             except Exception:
-                continue
+                raise ValueError(
+                    f"Fichier illisible dans le ZIP : « {name} ». Milo n'a rien "
+                    "importé plutôt que de continuer sans ce fichier sans le dire. "
+                    "Refais le ZIP, puis réessaie.") from None
+            if rel != name:
+                warnings.append(f"Chemin simplifié pour la sécurité : « {name} » "
+                                f"est devenu « {rel} ».")
+            # Écrasement interdit : doublon exact, nom nettoyé identique ou
+            # même nom à la casse près (Windows) -> renommé, et signalé.
+            key = rel.lower()
+            if key in seen:
+                stem, suffix = Path(rel).stem, Path(rel).suffix
+                parent = str(Path(rel).parent)
+                n = 2
+                while True:
+                    cand = f"{stem}-{n}{suffix}"
+                    cand = cand if parent in (".", "") else f"{parent}/{cand}"
+                    if cand.lower() not in seen:
+                        break
+                    n += 1
+                warnings.append(
+                    f"Deux fichiers auraient eu le même nom « {rel} » : le deuxième "
+                    f"(« {name} ») est gardé sous le nom « {cand} », rien n'est écrasé.")
+                rel, key = cand, cand.lower()
+            seen[key] = rel
+            files.append((rel, content))
+        if skipped:
+            examples = ", ".join(f"« {x} »" for x in skipped[:3])
+            warnings.append(
+                f"{len(skipped)} fichier(s) ignoré(s) volontairement (dossiers "
+                f"node_modules, .git, dist… ou chemin inutilisable), par exemple "
+                f"{examples}. Le reste du projet est importé en entier.")
         if not files:
             raise ValueError("Aucun fichier utilisable dans ce ZIP.")
-        return files
+        paths = {rel.lower() for rel, _ in files}
+        for rel, _ in files:
+            parts = rel.lower().split("/")
+            for i in range(1, len(parts)):
+                if "/".join(parts[:i]) in paths:
+                    raise ValueError(
+                        f"ZIP incohérent : « {'/'.join(parts[:i])} » est à la fois un "
+                        "fichier et un dossier. Milo n'a rien importé, pour ne pas "
+                        "laisser un projet à moitié écrit. Renomme l'un des deux, "
+                        "puis réessaie.")
+        return files, warnings
 
     def _github_files(self, url):
         u = urlparse(str(url or "").strip())
@@ -1754,11 +2073,15 @@ class Milo:
                              "S'il est privé, téléchargez le ZIP depuis GitHub et importez le fichier.") from None
         if len(data) > 25 * 1024 * 1024:
             raise ValueError("Dépôt trop lourd à importer (25 Mo maximum).")
-        return self._zip_files(data), f"{owner}/{repo}"
+        files, warnings = self._zip_files(data)
+        return files, warnings, f"{owner}/{repo}"
 
-    def _analyze_import(self, files):
-        """Analyse locale (sans token) : inventaire, état, points à finir."""
-        exts, todos, entrypoints, excerpts = {}, [], [], []
+    def _analyze_import(self, files, warnings=None):
+        """Analyse locale (sans token) : inventaire, état, points à finir,
+        et contexte suffisant à transmettre aux IA (fichiers prioritaires
+        en entier quand c'est possible, coupures toujours annoncées)."""
+        warnings = list(warnings or [])
+        exts, todos, entrypoints, texts = {}, [], [], {}
         total_bytes = 0
         for rel, data in files:
             total_bytes += len(data)
@@ -1767,29 +2090,81 @@ class Milo:
             if Path(rel).name.lower() in ("index.html", "main.py", "app.py", "main.js",
                                           "app.js", "main.tsx", "readme.md"):
                 entrypoints.append(rel)
-            if ext in self.TEXT_EXTS or ext in (".md", ".txt"):
-                text = data[:200000].decode("utf-8", errors="replace")
+            if ext in self.TEXT_EXTS:
+                text = data.decode("utf-8", errors="replace")
+                texts[rel] = text
                 for line in text.splitlines():
-                    if re.search(r"\b(TODO|FIXME|XXX|à finir|a finir)\b", line, re.I) and len(todos) < 12:
+                    if re.search(r"\b(TODO|FIXME|XXX|à finir|a finir)\b", line, re.I):
                         todos.append(f"{rel} : {line.strip()[:140]}")
-                if len(excerpts) < 4 and len(text.strip()) > 40:
-                    excerpts.append(f"--- {rel} (extrait) ---\n{text.strip()[:1200]}")
         kinds = ", ".join(f"{n} × {e}" for e, n in sorted(exts.items(), key=lambda kv: -kv[1])[:6])
         lines = [f"{len(files)} fichier(s) importé(s), {total_bytes // 1024} Ko au total ({kinds})."]
         if entrypoints:
-            lines.append("Points d'entrée repérés : " + ", ".join(entrypoints[:6]) + ".")
+            shown = ", ".join(entrypoints[:6])
+            extra = f" (+{len(entrypoints) - 6} autre(s))" if len(entrypoints) > 6 else ""
+            lines.append(f"Points d'entrée repérés : {shown}{extra}.")
         if todos:
-            lines.append("Points marqués à finir : " + " ; ".join(todos[:6]) + ".")
+            shown = " ; ".join(todos[:6])
+            extra = f" (+{len(todos) - 6} autre(s), liste complète dans ETAT-DU-PROJET.md)" \
+                if len(todos) > 6 else ""
+            lines.append(f"{len(todos)} point(s) marqué(s) à finir : {shown}{extra}.")
         else:
             lines.append("Aucun TODO/FIXME repéré : le projet semble surtout à compléter et à vérifier.")
+        if warnings:
+            lines.append("À savoir sur l'import : " + " ".join(warnings))
         summary = " ".join(lines)
-        return summary, todos, entrypoints, "\n\n".join(excerpts)
+        # Contexte IA : README et points d'entrée d'abord, puis les autres
+        # fichiers texte (les plus petits d'abord pour en couvrir plus).
+        def priority(rel):
+            name = Path(rel).name.lower()
+            if name == "readme.md":
+                return (0, len(texts[rel]))
+            if rel in entrypoints:
+                return (1, len(texts[rel]))
+            return (2, len(texts[rel]))
+        budget = self._IMPORT_CONTEXT_CHARS
+        chunks, omitted, cut = [], [], []
+        for rel in sorted(texts, key=priority):
+            text = texts[rel].strip()
+            if len(text) <= 40:
+                continue
+            take = min(len(text), self._IMPORT_CONTEXT_PER_FILE, budget)
+            if take <= 0:
+                omitted.append(rel)
+                continue
+            chunk = text[:take]
+            if take < len(text):
+                cut.append(rel)
+                chunk += (f"\n[… fichier coupé ici dans le contexte transmis : "
+                          f"{take} caractères sur {len(text)}. Le fichier complet est "
+                          f"dans import/{rel} sur le PC ; ne devine pas la suite.]")
+            chunks.append(f"--- import/{rel} ---\n{chunk}")
+            budget -= take
+        file_list = [f"- import/{rel} ({len(data)} octets)" for rel, data in files[:200]]
+        if len(files) > 200:
+            file_list.append(f"- … et {len(files) - 200} autre(s) fichier(s) "
+                             "(liste complète dans ETAT-DU-PROJET.md)")
+        context_parts = [f"État du projet importé : {summary}",
+                         "Fichiers du projet :\n" + "\n".join(file_list)]
+        if chunks:
+            context_parts.append("Code et textes existants (reprends-les, ne recommence "
+                                 "pas de zéro) :\n\n" + "\n\n".join(chunks))
+        if omitted:
+            context_parts.append(
+                "Fichiers texte non joints au contexte (place limitée, ils existent "
+                "dans le dossier import/ du projet) : " + ", ".join(omitted[:20])
+                + (f" (+{len(omitted) - 20} autre(s))" if len(omitted) > 20 else "")
+                + ". Si ta tâche en a besoin, dis-le au lieu de deviner leur contenu.")
+        if todos:
+            context_parts.append("Points marqués à finir (tous) :\n"
+                                 + "\n".join(f"- {t}" for t in todos[:50])
+                                 + (f"\n- … et {len(todos) - 50} autre(s)" if len(todos) > 50 else ""))
+        return summary, todos, entrypoints, "\n\n".join(context_parts)
 
     def import_project(self, title="", content="", filename="", data_url="", github_url=""):
         """Importer un projet commencé (Claude ou autre), apporté par Maxence."""
-        files, source = [], ""
+        files, source, warnings = [], "", []
         if github_url:
-            files, repo = self._github_files(github_url)
+            files, warnings, repo = self._github_files(github_url)
             source = f"GitHub {repo}"
         elif data_url:
             m = re.match(r"data:([^;,]+)?(;base64)?,(.*)$", str(data_url), re.S)
@@ -1803,7 +2178,7 @@ class Milo:
                 raise ValueError("Fichier trop lourd (25 Mo maximum).")
             name = Path(str(filename or "projet-importe")).name
             if name.lower().endswith(".zip"):
-                files, source = self._zip_files(data), f"ZIP {name}"
+                (files, warnings), source = self._zip_files(data), f"ZIP {name}"
             else:
                 rel = self._safe_relpath(name) or "projet-importe.txt"
                 files, source = [(rel, data)], f"fichier {name}"
@@ -1814,7 +2189,7 @@ class Milo:
         else:
             raise ValueError("Collez le code ou le texte du projet, importez un fichier/ZIP, "
                              "ou donnez l'adresse GitHub du dépôt.")
-        summary, todos, entrypoints, excerpts = self._analyze_import(files)
+        summary, todos, entrypoints, context = self._analyze_import(files, warnings)
         title = str(title or "").strip()[:160] or "Projet importé à continuer"
         idea = (f"Continuer et finir ce projet déjà commencé : {title}. "
                 "Ne pas repartir de zéro : reprendre le code existant, le compléter, "
@@ -1824,22 +2199,35 @@ class Milo:
         project["import_source"] = source
         project["import_summary"] = summary
         project["import_todos"] = todos
+        project["import_warnings"] = warnings
+        project["import_context"] = context
         project["imported_files"] = [rel for rel, _ in files]
         for t in project["tasks"]:
-            t["brief"] = (f"{t['brief']}\n\nÉtat du projet importé ({source}) : {summary}\n"
-                          "Reprends le code existant ci-dessous, ne recommence pas de zéro.\n"
-                          f"{excerpts[:6000]}")
+            # Le contexte complet part dans le prompt via _brief (une
+            # seule fois), pas tronqué dans chaque brief.
+            t["brief"] = (f"{t['brief']}\n\nProjet importé ({source}) à continuer : "
+                          "reprends le code existant joint au contexte, ne recommence "
+                          "pas de zéro.")
             t["prompt"] = self._task_prompt(project, t)
         ws = self._workspace(project["id"])
         imp = ws / "import"
         for rel, data in files:
             target = imp / rel
             target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                raise ValueError(
+                    f"« {rel} » existe déjà dans le dossier d'import : Milo refuse "
+                    "d'écraser un fichier en silence. Réimporte dans un nouveau projet.")
             target.write_bytes(data)
         (ws / "ETAT-DU-PROJET.md").write_text(
             f"# État du projet importé — {title}\n\nSource : {source} "
             "(apporté par Maxence ; aucune lecture automatique du compte Claude).\n\n"
-            f"{summary}\n\n## Fichiers\n" + "\n".join(f"- import/{r}" for r, _ in files) +
+            f"{summary}\n\n"
+            + ("## À savoir sur l'import\n" + "\n".join(f"- {w}" for w in warnings) + "\n\n"
+               if warnings else "")
+            + ("## Points à finir\n" + "\n".join(f"- {t}" for t in todos) + "\n\n"
+               if todos else "")
+            + "## Fichiers\n" + "\n".join(f"- import/{r}" for r, _ in files) +
             "\n\n## Prochaines tâches proposées\n" +
             "\n".join(f"- {t['title']} ({t['type']}) : {t.get('why', '')}" for t in project["tasks"]) + "\n",
             encoding="utf-8")
@@ -1874,6 +2262,9 @@ class Milo:
     # Si le jeu interdit l'automatisation, il faut respecter ses règles.
     AGENT_ACTIONS = ("open_page", "prepare_prompt", "launch_project", "remind", "game_packs")
     AGENT_SCHEDULES = ("manual", "daily", "weekly", "interval")
+    # Une confirmation packs vaut pour UNE demande précise, pendant 1 h :
+    # passé ce délai, Milo redemande au lieu d'ouvrir une page surprise.
+    AGENT_CONFIRM_TTL = 3600
 
     def _agents(self):
         return [a for a in (self.settings.get("milo_agents") or []) if isinstance(a, dict)]
@@ -1905,11 +2296,12 @@ class Milo:
 
     def agents_view(self):
         return {"agents": self._agents(),
-                "note": "Milo peut ouvrir une page, préparer un prompt, lancer un projet ou vous "
-                        "rappeler tout seul à l'heure prévue. Pour un compte ou un jeu (ouvrir des "
-                        "packs, dépenser une monnaie du jeu), Milo prépare et vous demande de "
-                        "confirmer : c'est vous qui cliquez. Si le jeu interdit l'automatisation, "
-                        "respectez ses règles."}
+                "note": "Milo peut préparer un prompt, lancer un projet ou vous rappeler tout "
+                        "seul à l'heure prévue. Pour un jeu (packs WAX par exemple), Milo "
+                        "n'ouvre jamais les packs tout seul et ne dépense jamais de diamants : "
+                        "à l'heure prévue il demande ta confirmation, et seulement après ton "
+                        "clic il ouvre la page du jeu — c'est toi qui cliques dans le jeu. "
+                        "Si le jeu interdit l'automatisation, respectez ses règles."}
 
     def create_agent(self, name, schedule=None, action=None):
         name = str(name or "").strip()[:80]
@@ -1935,7 +2327,13 @@ class Milo:
                "project_idea": str(action.get("project_idea") or "")[:1000],
                "message": str(action.get("message") or "")[:500],
                "irreversible": bool(action.get("irreversible")) or atype == "game_packs"}
-        if atype in ("open_page", "game_packs") and act["url"]:
+        if atype in ("open_page", "game_packs"):
+            if not act["url"]:
+                raise ValueError(
+                    "Il manque l'adresse de la page : pour les packs (WAX ou autre jeu), "
+                    "colle l'adresse https de la page des packs, par exemple "
+                    "https://le-site-du-jeu.example/packs. Sans adresse, Milo ne saurait "
+                    "pas quelle page ouvrir après ta confirmation.")
             u = urlparse(act["url"])
             if u.scheme != "https" or not u.netloc or u.username or u.password:
                 raise ValueError("Adresse refusée : il faut une adresse https, sans mot de passe dedans.")
@@ -1944,7 +2342,8 @@ class Milo:
         agent = {"id": uuid.uuid4().hex[:10], "name": name, "enabled": True,
                  "schedule": sched, "action": act, "created": time.time(),
                  "last_run": None, "next_run": self._next_run(sched),
-                 "awaiting_confirmation": False, "log": []}
+                 "awaiting_confirmation": False, "confirmation_id": "",
+                 "confirmation_expires": None, "log": []}
         agents = self._agents()
         agents.append(agent)
         self._save_agents(agents)
@@ -1961,6 +2360,12 @@ class Milo:
         agent = self._find_agent(agents, agent_id)
         agent["enabled"] = bool(enabled)
         agent["next_run"] = self._next_run(agent["schedule"]) if enabled else None
+        if not enabled:
+            # Mettre en pause annule la demande de confirmation en cours :
+            # elle ne pourra pas ouvrir la page plus tard.
+            agent["awaiting_confirmation"] = False
+            agent["confirmation_id"] = ""
+            agent["confirmation_expires"] = None
         self._save_agents(agents)
         return agent
 
@@ -1970,63 +2375,121 @@ class Milo:
         self._save_agents([a for a in agents if a.get("id") != agent_id])
         return {"deleted": True}
 
-    def run_agent(self, agent_id, confirm=False, launch=True, now=None):
+    def run_agent(self, agent_id, confirm=False, launch=True, now=None,
+                  confirmation_id=""):
         """Exécute un agent (à l'heure prévue ou à la demande).
 
-        Action irréversible dans un compte/jeu : sans confirmation explicite
-        de Maxence, rien ne se passe, l'agent attend. Avec confirmation, Milo
-        ouvre la page préparée et Maxence clique lui-même : Milo ne dépense
-        rien et ne clique jamais à sa place dans un compte.
+        Packs / action irréversible dans un compte ou un jeu : JAMAIS
+        d'ouverture automatique, jamais de dépense (diamants ou autre).
+        À l'échéance, Milo crée une demande de confirmation précise
+        (identifiant unique, valable 1 h, pour cet agent seulement) et
+        attend. Seul le clic de confirmation de Maxence portant cet
+        identifiant ouvre la page du jeu ; ensuite c'est Maxence qui
+        clique dans le jeu. Un confirm=True sans la bonne demande, une
+        demande expirée, en pause ou déjà utilisée n'ouvre rien.
         """
         agents = self._agents()
         agent = self._find_agent(agents, agent_id)
-        act = agent["action"]
+        act = dict(agent.get("action") or {})
+        act["type"] = act.get("type") if act.get("type") in self.AGENT_ACTIONS else "remind"
+        # Les packs sont toujours irréversibles, même si un ancien réglage
+        # stocké disait le contraire.
+        irreversible = bool(act.get("irreversible")) or act["type"] == "game_packs"
         now = now or time.time()
         result = {"agent_id": agent_id, "name": agent["name"], "action": act["type"],
                   "open_url": "", "prompt": "", "message": "", "project_id": "",
-                  "awaiting_confirmation": False}
-        if act.get("irreversible") and not confirm:
-            agent["awaiting_confirmation"] = True
-            result["awaiting_confirmation"] = True
-            result["message"] = (f"« {agent['name']} » est prêt, mais c'est une action dans un compte "
-                                 "ou un jeu (par exemple ouvrir des packs) : Milo ne la fait pas tout "
-                                 "seul. Confirmez pour ouvrir la page préparée, puis cliquez vous-même. "
-                                 "Si le jeu interdit l'automatisation, respectez ses règles.")
-            status = "en attente de confirmation"
-        elif act["type"] == "open_page":
+                  "awaiting_confirmation": False, "confirmation_id": ""}
+        confirming = False
+        if act["type"] in ("open_page", "game_packs"):
+            url = str(act.get("url") or "")
+            u = urlparse(url)
+            if not url or u.scheme != "https" or not u.netloc or u.username or u.password:
+                agent["awaiting_confirmation"] = False
+                agent["confirmation_id"] = ""
+                agent["confirmation_expires"] = None
+                result["message"] = (
+                    f"« {agent['name']} » n'a pas d'adresse https de page valide : Milo "
+                    "n'ouvre rien. Supprime cet agent et recrée-le avec l'adresse de la "
+                    "page des packs, par exemple https://le-site-du-jeu.example/packs.")
+                status = "adresse de page manquante"
+                return self._finish_agent_run(agents, agent, result, status, now,
+                                              advance_schedule=not confirm)
+        if irreversible:
+            pending_id = str(agent.get("confirmation_id") or "")
+            expires = agent.get("confirmation_expires") or 0
+            valid_pending = bool(agent.get("awaiting_confirmation") and pending_id
+                                 and expires > now)
+            if confirm and valid_pending and confirmation_id \
+                    and secrets.compare_digest(str(confirmation_id), pending_id):
+                confirming = True
+                # Confirmation à usage unique : consommée avant d'ouvrir.
+                agent["awaiting_confirmation"] = False
+                agent["confirmation_id"] = ""
+                agent["confirmation_expires"] = None
+            else:
+                if valid_pending and not confirm:
+                    # Demande déjà en attente : on garde la même, pour que
+                    # le bouton affiché reste le bon.
+                    cid = pending_id
+                    note = "déjà en attente de ta confirmation"
+                else:
+                    cid = uuid.uuid4().hex
+                    agent["confirmation_id"] = cid
+                    agent["confirmation_expires"] = now + self.AGENT_CONFIRM_TTL
+                    note = ("confirmation trop ancienne ou pas la bonne demande : "
+                            "Milo redemande" if confirm else "confirmation demandée")
+                agent["awaiting_confirmation"] = True
+                result["awaiting_confirmation"] = True
+                result["confirmation_id"] = cid
+                result["message"] = (
+                    f"« {agent['name']} » est prêt ({note}), mais Milo n'ouvre jamais les "
+                    "packs tout seul et ne dépense jamais de diamants. Clique "
+                    "« Confirmer et ouvrir la page » si tu veux : Milo ouvrira seulement "
+                    "la page du jeu, et c'est toi qui cliqueras dans le jeu. "
+                    "Si le jeu interdit l'automatisation, respectez ses règles.")
+                status = "en attente de confirmation"
+                return self._finish_agent_run(agents, agent, result, status, now,
+                                              advance_schedule=not confirm)
+        if act["type"] == "open_page":
             result["open_url"] = act["url"]
             result["message"] = f"Page ouverte pour « {agent['name']} » : {act['url']}"
             status = "page ouverte"
         elif act["type"] == "game_packs":
-            agent["awaiting_confirmation"] = False
             result["open_url"] = act["url"]
-            result["message"] = ("Page du jeu ouverte et packs prêts : à vous de cliquer pour les "
-                                 "ouvrir. Milo n'a rien dépensé et n'a cliqué à votre place.")
+            result["message"] = ("Page du jeu ouverte après ta confirmation : à vous de cliquer "
+                                 "pour ouvrir les packs. Milo n'a rien dépensé (aucun diamant) "
+                                 "et n'a cliqué à votre place dans le jeu.")
             status = "confirmé par Maxence, page ouverte"
         elif act["type"] == "prepare_prompt":
-            result["prompt"] = act["prompt"]
+            result["prompt"] = act.get("prompt") or ""
             result["message"] = f"Prompt préparé pour « {agent['name']} » : copiez-le dans la page IA de votre choix."
             status = "prompt préparé"
         elif act["type"] == "launch_project":
-            project = self.create(act["project_idea"], source="agent")
+            project = self.create(act.get("project_idea") or "", source="agent")
             if launch:
                 self.run_async(project["id"])
             result["project_id"] = project["id"]
-            result["message"] = f"Projet lancé par l'agent « {agent['name']} » : {act['project_idea']}"
+            result["message"] = f"Projet lancé par l'agent « {agent['name']} » : {act.get('project_idea') or ''}"
             status = "projet lancé"
         else:  # remind
-            result["message"] = act["message"] or f"Rappel de l'agent « {agent['name']} »."
+            result["message"] = act.get("message") or f"Rappel de l'agent « {agent['name']} »."
             status = "rappel"
+        return self._finish_agent_run(agents, agent, result, status, now,
+                                      advance_schedule=not confirming)
+
+    def _finish_agent_run(self, agents, agent, result, status, now, advance_schedule=True):
         agent["last_run"] = now
-        if agent.get("enabled"):
+        # Confirmer ne décale pas la prochaine échéance : elle a été fixée
+        # quand la demande de confirmation a été créée.
+        if advance_schedule and agent.get("enabled"):
             agent["next_run"] = self._next_run(agent["schedule"], after=now)
         agent.setdefault("log", []).append(
             {"at": now, "status": status, "message": result["message"][:500]})
         agent["log"] = agent["log"][-30:]
         result["status"] = status
         self._save_agents(agents)
-        self._journal({"kind": "agent", "agent": agent_id, "name": agent["name"],
-                       "action": act["type"], "status": status})
+        self._journal({"kind": "agent", "agent": agent["id"], "name": agent["name"],
+                       "action": result["action"], "status": status})
         return result
 
     def run_due_agents(self, now=None):
@@ -2035,7 +2498,14 @@ class Milo:
         out = []
         for agent in self._agents():
             if agent.get("enabled") and agent.get("next_run") and agent["next_run"] <= now:
-                out.append(self.run_agent(agent["id"], now=now))
+                try:
+                    # confirm=False toujours ici : le planificateur ne
+                    # confirme jamais à la place de Maxence.
+                    out.append(self.run_agent(agent["id"], confirm=False, now=now))
+                except Exception as e:
+                    out.append({"agent_id": agent["id"], "name": agent.get("name", ""),
+                                "open_url": "", "awaiting_confirmation": False,
+                                "status": "erreur", "message": str(e)[:300]})
         return out
 
     def _scheduler_loop(self):
@@ -2141,7 +2611,11 @@ class Milo:
         return why + "."
 
     def _local_ref(self):
-        """Modèle Ollama local pour planifier sans token, ou '' s'il n'y en a pas."""
+        """Modèle Ollama local pour planifier sans token, ou '' s'il n'y en a pas.
+        Le chef local reste sans token ; si Ollama est en pause, les règles
+        locales planifient à la place."""
+        if "ollama" in self.paused_providers():
+            return ""
         avail = [r for r in self.brain.available() if r.startswith("ollama:")]
         if not avail:
             return ""
@@ -2445,20 +2919,43 @@ class Milo:
 
     def _assembly_signature(self, project):
         h = hashlib.sha256()
+        # Version de la règle d'assemblage : un ancien résultat final
+        # choisi par longueur est réassemblé une fois avec la règle
+        # « tâche code la plus récente », même si les morceaux n'ont
+        # pas changé.
+        h.update(b"assemblage:tache-code-la-plus-recente")
         for t in self._done_tasks(project):
-            h.update(t["id"].encode()); h.update((t.get("result") or "").encode("utf-8"))
+            h.update(t["id"].encode()); h.update(str(t.get("completed_at") or "").encode())
+            h.update((t.get("result") or "").encode("utf-8"))
         for f in self.project_files(project["id"]):
             if f["kind"] == "image" and not f["path"].startswith("resultat/"):
                 h.update(f"{f['path']}:{f['bytes']}".encode())
         return h.hexdigest()
 
     def _html_candidates(self, project):
+        """Pages HTML candidates au résultat final, meilleure d'abord.
+
+        Le résultat final est la tâche code la plus récente : une
+        réparation plus courte remplace l'ancien code cassé, même si
+        l'ancien était beaucoup plus long. Aucun choix par longueur.
+        Ordre : type de tâche (code d'abord), puis récence de la tâche
+        (completed_at si connu, sinon ordre dans le projet — les tâches
+        de réparation sont ajoutées à la fin), puis dernier document
+        complet de la réponse."""
+        done = self._done_tasks(project)
+        index = {t["id"]: i for i, t in enumerate(project.get("tasks") or [])}
         out = []
-        for t in self._done_tasks(project):
-            for doc in extract_html_documents(t.get("result") or ""):
-                score = self._HTML_PRIORITY.get(t["type"], 15) + min(len(doc), 20000) / 20000
+        for t in done:
+            try:
+                completed = float(t.get("completed_at") or 0)
+            except (TypeError, ValueError):
+                completed = 0.0
+            for doc_index, doc in enumerate(
+                    extract_html_documents(t.get("result") or "")):
+                score = (self._HTML_PRIORITY.get(t["type"], 15),
+                         completed, index.get(t["id"], 0), doc_index)
                 out.append((score, t, doc))
-        return sorted(out, key=lambda c: -c[0])
+        return sorted(out, key=lambda c: c[0], reverse=True)
 
     def _assembly_agent_html(self, project, fragments, complete):
         """Fragment(s) HTML sans page complète : un agent aide à assembler.
@@ -2475,6 +2972,8 @@ class Milo:
             order = ["ollama", "gemini", "qwen"]
         else:
             order = ["ollama"]
+        paused = self._project_paused(project)  # pause respectée aussi ici
+        order = [pid for pid in order if pid not in paused]
         prompt = (f"Projet : {project['idea'][:500]}\nAssemble ces morceaux HTML en UNE page "
                   "HTML complète et fonctionnelle (<!doctype html>…</html>), CSS et JavaScript "
                   "intégrés, sans aucune ressource réseau. Réponds uniquement par le code HTML.\n\n"
@@ -2662,8 +3161,10 @@ class Milo:
         try:
             final = self._build_final(project, complete)
         except Exception as e:
-            # Repli : le meilleur morceau devient le résultat montré, avec un
-            # message clair. Rien n'est perdu : les morceaux restent en place.
+            # Repli : le morceau le plus récent devient le résultat montré,
+            # avec un message clair. Rien n'est perdu : les morceaux
+            # restent en place. Jamais de choix par longueur : une
+            # réparation courte remplace l'ancien code cassé plus long.
             out = ws / "resultat"
             out.mkdir(exist_ok=True)
             candidates = self._html_candidates(project)
@@ -2671,7 +3172,12 @@ class Milo:
                 (out / "index.html").write_text(candidates[0][2], encoding="utf-8")
                 kind, path = "site", "resultat/index.html"
             else:
-                best = max(done, key=lambda t: len(t.get("result") or ""))
+                index = {t["id"]: i for i, t in enumerate(project.get("tasks") or [])}
+                best = max(done, key=lambda t: (
+                    self._HTML_PRIORITY.get(t["type"], 15),
+                    float(t.get("completed_at") or 0)
+                    if isinstance(t.get("completed_at"), (int, float)) else 0.0,
+                    index.get(t["id"], 0)))
                 (out / "resultat.md").write_text(
                     f"# {project['idea']}\n\n{(best.get('result') or '').strip()}\n", encoding="utf-8")
                 (out / "index.html").write_text(
@@ -2684,7 +3190,7 @@ class Milo:
             final = {"status": "repli", "kind": kind, "path": path,
                      "preview_path": "resultat/index.html",
                      "message": "L'assemblage complet a échoué "
-                                f"({str(e)[:160]}). Milo montre le meilleur morceau des IA à la place ; "
+                                f"({str(e)[:160]}). Milo montre le morceau le plus récent des IA à la place ; "
                                 "tous les morceaux restent consultables dans le détail du projet.",
                      "sources": [t["id"] for t in done], "assembled_by": "Milo, en local (repli)",
                      "cost_usd": 0.0, "missing": [], "assembled_at": time.time()}
@@ -2869,26 +3375,32 @@ class Milo:
         final_file = ws / "resultat" / "index.html" if ws else None
         if final_file and final_file.is_file():
             try:
-                content = final_file.read_text(encoding="utf-8", errors="replace")[:200000]
+                raw = final_file.read_text(encoding="utf-8", errors="replace")
+                content = raw[:RESULT_MAX_CHARS]
             except OSError:
                 content = ""
             if content.strip():
                 out.append({"name": "resultat/index.html", "final": True,
-                            "source": "résultat final assemblé par Milo", "content": content})
+                            "source": "résultat final assemblé par Milo", "content": content,
+                            "truncated": len(raw) > RESULT_MAX_CHARS,
+                            "version": hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]})
         if ws and ws.is_dir():
             for f in self.project_files(project["id"]):
                 if f["kind"] != "site" or f["path"] == "resultat/index.html" or len(out) >= 10:
                     continue
                 try:
-                    content = (ws / f["path"]).read_text(
-                        encoding="utf-8", errors="replace")[:200000]
+                    raw = (ws / f["path"]).read_text(
+                        encoding="utf-8", errors="replace")
+                    content = raw[:RESULT_MAX_CHARS]
                 except OSError:
                     continue
                 key = hashlib.sha256(content.encode("utf-8")).hexdigest()
                 if content.strip() and key not in seen:
                     seen.add(key)
                     out.append({"name": f["path"], "source": "fichier du projet",
-                                "content": content})
+                                "content": content,
+                                "truncated": len(raw) > RESULT_MAX_CHARS,
+                                "version": key[:12]})
         for t in project.get("tasks") or []:
             for doc in extract_html_documents(t.get("result") or ""):
                 if len(out) >= 10:
@@ -2898,11 +3410,13 @@ class Milo:
                     seen.add(key)
                     out.append({"name": "index.html" if not out else f"site-{len(out) + 1}.html",
                                 "source": f"réponse de {t.get('provider') or 'l’IA'}",
-                                "content": doc[:200000]})
+                                "content": doc[:RESULT_MAX_CHARS],
+                                "truncated": len(doc) > RESULT_MAX_CHARS,
+                                "version": key[:12]})
         if sign:
             for i, site in enumerate(out):
                 what = "milo:%s:%d" % (project["id"], i)
-                site["url"] = "/sandbox/milo/%s/%d?s=%s" % (project["id"], i, sign(what))
+                site["url"] = "/sandbox/milo/%s/%d?s=%s&v=%s" % (project["id"], i, sign(what), site.get("version") or "")
         return out
 
     def project_file(self, pid, relpath, sign=None):
@@ -2936,10 +3450,12 @@ class Milo:
                 out["note"] = "Image trop lourde pour l'aperçu intégré."
         elif ext in self.TEXT_EXTS:
             out["kind"] = "texte"
-            out["content"] = target.read_text(encoding="utf-8", errors="replace")[:200000]
+            raw = target.read_text(encoding="utf-8", errors="replace")
+            out["content"] = raw[:RESULT_MAX_CHARS]
+            out["truncated"] = len(raw) > RESULT_MAX_CHARS
             if sign and ext in (".html", ".htm"):
                 what = "milofile:%s:%s" % (pid, out["path"])
-                out["preview_url"] = "/sandbox/milo-file/%s/%s?s=%s" % (pid, out["path"], sign(what))
+                out["preview_url"] = "/sandbox/milo-file/%s/%s?s=%s&v=%d-%d" % (pid, out["path"], sign(what), size, int(target.stat().st_mtime))
         else:
             out["note"] = "Aperçu non disponible pour ce type de fichier."
         return out
@@ -2978,8 +3494,11 @@ class Milo:
                 if t["id"] in task["depends_on"] and t.get("result")]
         ctx = ("\nRésultats des étapes précédentes (extraits) :\n" + "\n".join(done)) if done else ""
         imported = ""
-        if project.get("import_summary"):
-            imported = (f"\nÉtat du projet importé : {project['import_summary'][:800]}"
+        if project.get("import_context"):
+            imported = ("\n" + project["import_context"]
+                        + "\nReprends le code existant, ne recommence pas de zéro.")
+        elif project.get("import_summary"):
+            imported = (f"\nÉtat du projet importé : {project['import_summary']}"
                         "\nReprends le code existant, ne recommence pas de zéro.")
         return (f"Projet : {project['idea'][:500]}\nTâche ({TASK_TYPES[task['type']]}) : {task['brief']}"
                 f"{imported}{ctx}\nRéponds en français, de façon complète mais sans bavardage.")
@@ -3110,6 +3629,7 @@ class Milo:
                 if ok:
                     task["result"] = text
                     task["status"] = "terminée"
+                    task["completed_at"] = time.time()
                     if fallbacks:
                         task["error"] = ("Repli gratuit : " + ", ".join(fallbacks) +
                                          f" ; tâche faite par {provider} ({model}), coût 0.")
@@ -3124,6 +3644,7 @@ class Milo:
                     if provider == providers[-1]:
                         task["result"] = text
                         task["status"] = "terminée (à relire)"
+                        task["completed_at"] = time.time()
                         task["error"] = f"Résultat gardé malgré le contrôle local : {why}."
                         if fallbacks:
                             task["error"] += " Replis gratuits : " + ", ".join(fallbacks) + "."
@@ -3133,6 +3654,7 @@ class Milo:
                 if tier >= 3:
                     task["result"] = text
                     task["status"] = "terminée (à relire)"
+                    task["completed_at"] = time.time()
                     task["error"] = f"Résultat gardé malgré le contrôle local : {why}."
                     return
                 tier += 1  # on réessaie un niveau au-dessus, seulement si insuffisant
@@ -3265,11 +3787,12 @@ class Milo:
             # Petite modification précise : modèle local seulement,
             # acceptée uniquement si la page reste valide.
             model = ""
-            try:
-                model = next((r for r in self.brain.available()
-                              if r.startswith("ollama:")), "")
-            except Exception:
-                model = ""
+            if "ollama" not in self.paused_providers():
+                try:
+                    model = next((r for r in self.brain.available()
+                                  if r.startswith("ollama:")), "")
+                except Exception:
+                    model = ""
             if not model:
                 return False
             try:
@@ -3582,7 +4105,7 @@ def make_remote_handler(milo: Milo):
              l'API derrière exige le jeton) · GET/POST /milo/orders
              GET /milo/orders/<id> · POST /milo/orders/<id>/chat
     À n'exposer que sur un réseau privé (Tailscale) : voir README.
-    L'interface locale (8775) n'est jamais servie ici.
+    L'interface locale (8765) n'est jamais servie ici.
     """
     mobile_dir = Path(__file__).resolve().parent.parent / "web" / "mobile"
     mobile_files = {"/milo/mobile/": ("index.html", "text/html; charset=utf-8"),
@@ -3699,9 +4222,12 @@ def make_remote_handler(milo: Milo):
 
 def serve_remote(milo: Milo, bind: str, port: int):
     """Démarre le serveur distant. Refuse les adresses publiques par défaut."""
-    if bind in ("0.0.0.0", "::", "") and not milo.settings.get("milo_remote_allow_public"):
-        raise ValueError("Accès distant refusé sur une adresse publique : liez Milo à "
-                         "127.0.0.1 ou à l'adresse Tailscale du PC (milo_remote_bind).")
+    if bind not in ("127.0.0.1", "localhost", "::1"):
+        # Verrouillé sur ce PC : l'exposition passe par Tailscale Serve,
+        # jamais par une écoute directe sur le réseau local ou public.
+        raise ValueError("Accès distant refusé : Milo n'écoute qu'en local "
+                         "(127.0.0.1), exposé ensuite par Tailscale Serve. "
+                         "Remets milo_remote_bind à 127.0.0.1.")
     httpd = ThreadingHTTPServer((bind, int(port)), make_remote_handler(milo))
     httpd.daemon_threads = True
     threading.Thread(target=httpd.serve_forever, daemon=True).start()

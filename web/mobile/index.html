@@ -42,6 +42,7 @@ textarea{flex:1;font:inherit;background:var(--bg);color:var(--txt);border:1px so
   <p class="muted">Une seule fois : colle le jeton d'accès distant de Milo (Réglages → Accès distant sur ton PC). Il reste stocké uniquement sur ce téléphone, jamais dans l'adresse.</p>
   <input id="token" type="password" autocomplete="off" placeholder="Jeton d'accès distant">
   <button id="save" class="primary">Enregistrer et tester</button>
+  <p id="setup-error" role="alert" style="color:#ff9d6a"></p>
   <p class="muted">Ton PC doit être allumé avec Milo lancé, et Tailscale connecté sur ce téléphone avec le même compte. Ensuite, menu du navigateur → « Ajouter à l'écran d'accueil » pour avoir Milo comme une application.</p>
 </section>
 <main id="chat"></main>
@@ -109,6 +110,7 @@ async function openOrder(id,announce){
     schedulePoll(s.status);
   }catch(e){note(e.message,true);}
 }
+let pollFails=0;
 function schedulePoll(status){
   clearTimeout(pollTimer);
   if(["terminé","partiel","arrêté (budget)"].includes(status))return;
@@ -118,8 +120,14 @@ function schedulePoll(status){
       const s=await api("GET","/milo/orders/"+encodeURIComponent(currentId));
       if(s.status!==lastStatus){bubble(renderStatus(s),"milo");lastStatus=s.status;
         if(s.status==="terminé"){speak((s.final&&s.final.message)||"Résultat prêt dans Milo.");loadHistory();}}
-      schedulePoll(s.status);
-    }catch(e){note(e.message,true);schedulePoll("en cours");}
+      pollFails=0;schedulePoll(s.status);
+    }catch(e){
+      pollFails++;
+      if(/Jeton refusé/.test(e.message)){note(e.message,true);showSetup(true);return;}
+      if(pollFails===1)note(e.message+" Je réessaie tout seul, de moins en moins souvent.",true);
+      if(pollFails>=8){note("Je n'arrive plus à joindre Milo sur ton PC : vérifie qu'il est allumé, Milo lancé, Tailscale connecté, puis rouvre ce projet.",true);return;}
+      pollTimer=setTimeout(()=>schedulePoll("en cours"),Math.min(30000,3000*pollFails));
+    }
   },3000);
 }
 async function send(){
@@ -146,10 +154,15 @@ promptEl.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preve
 $("new").onclick=()=>{currentId="";localStorage.removeItem("milo-mobile-order");clearTimeout(pollTimer);chat.textContent="";bubble("Nouveau projet : dis-moi ce que tu veux que je fasse.","milo");};
 $("tts").onclick=()=>{ttsOn=!ttsOn;localStorage.setItem("milo-mobile-tts",ttsOn?"1":"0");$("tts").style.opacity=ttsOn?"1":".45";if(ttsOn)speak("Lecture vocale activée.");};
 $("save").onclick=async()=>{
-  token=$("token").value.trim();if(!token)return;
-  localStorage.setItem("milo-mobile-token",token);
-  try{await api("GET","/milo/orders?limit=1");showSetup(false);note("Téléphone connecté à Milo. Tu peux me parler.");loadHistory();}
-  catch(e){note(e.message,true);}
+  const candidate=$("token").value.trim();
+  if(!candidate){$("setup-error").textContent="Colle d'abord ton jeton.";return;}
+  const old=token;token=candidate;
+  try{await api("GET","/milo/orders?limit=1");
+    localStorage.setItem("milo-mobile-token",token);
+    $("setup-error").textContent="";showSetup(false);
+    note("Téléphone connecté à Milo. Tu peux me parler.");loadHistory();}
+  catch(e){token=old;localStorage.removeItem("milo-mobile-token");
+    $("setup-error").textContent=e.message+" Le jeton n'a pas été gardé : vérifie-le et réessaie.";}
 };
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 if(SR){

@@ -118,10 +118,10 @@ function SitePanel({ sites, idx, setIdx, onClose }: any) {
         {previewError && <div>⚠ Erreur dans le jeu : {previewError} — clique « Réparer » dans le projet, Milo essaiera d'abord de corriger tout seul en local.</div>}
       </div>}
       {tab === "apercu"
-        ? <iframe key={reload + site.name} ref={game} tabIndex={0}
+        ? <iframe key={reload + site.name + (site.version || "")} ref={game} tabIndex={0}
             className="milo-browser-frame" title={`Aperçu du site ${site.name}`}
             sandbox="allow-scripts" src={site.url} />
-        : <pre className="milo-side-code">{site.content}</pre>}
+        : <div>{site.truncated && <div className="muted small" style={{ padding: "4px 10px" }}>⚠ Code très long : affichage coupé ici, l'aperçu et le fichier gardent tout.</div>}<pre className="milo-side-code">{site.content}</pre></div>}
     </aside>
   );
 }
@@ -206,7 +206,14 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
       loadList();
     } catch (e: any) { toast(e.message, "error"); }
   };
-  const openProject = (id: string) => { setPreview(null); setFileSite(null); setSiteIdx(0); setPanelOpen(true); loadCur(id); };
+  const openProject = (id: string) => { setPreview(null); setFileSite(null); setSiteIdx(0); setPanelOpen(true); loadCur(id);
+    setTimeout(() => document.querySelector(".milo-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 350); };
+  useEffect(() => {
+    const onNew = () => { setCur(null); setPlan(null); setPreview(null); setFileSite(null); setIdea("");
+      setTimeout(() => document.querySelector<HTMLTextAreaElement>(".milo-idea")?.focus(), 50); };
+    window.addEventListener("milo:new-project", onNew);
+    return () => window.removeEventListener("milo:new-project", onNew);
+  }, []);
   useEffect(() => { if (openProjectId?.id) openProject(openProjectId.id); }, [openProjectId?.n]);
   const sendChat = async () => {
     if (!cur || !chatText.trim()) return;
@@ -243,6 +250,9 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
       } else if (action === "edge-fetch") {
         setCur(out); loadList();
         toast(out.edge_message || "Résultat récupéré depuis Edge : tâche terminée, assemblage mis à jour.");
+      } else if (action === "sent") {
+        setCur(out); loadList();
+        toast("Noté : tu as envoyé le prompt toi-même. Quand la réponse est affichée dans Edge, clique « Récupérer le résultat dans Edge ».");
       } else if (action === "prepare" || action === "fetch") {
         setPrompts((x) => ({ ...x, [t.id]: out.prompt || "" }));
         if (out.page_url && openUrl) openUrl(out.page_url);
@@ -265,7 +275,10 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
       if (impFile) { body.filename = impFile.filename; body.data_url = impFile.data_url; }
       const p: any = await api("POST", "/api/milo/import", body);
       setCur(p); setPreview(null); setSiteIdx(0); setPanelOpen(true); loadList();
-      toast("Projet importé : Milo a résumé son état et proposé les prochaines tâches.");
+      if ((p.import_warnings || []).length)
+        toast("Projet importé, avec des points à savoir : " + p.import_warnings.join(" "));
+      else
+        toast("Projet importé : Milo a résumé son état et proposé les prochaines tâches.");
     } catch (e: any) { toast(e.message, "error"); }
     setBusy(false);
   };
@@ -279,7 +292,21 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
   // Envoyer dans Edge / Récupérer le résultat dans Edge. L'ancien flux
   // navigateur interne (« Va chercher le résultat ») ouvrait le navigateur
   // de Milo, où la conversation n'est pas : il passe en secours replié.
-  const edgeConnected = (t: any) => (t.accounts || []).some((a: any) => a.connected);
+  const edgeConnected = (t: any) => {
+    const acc = (t.accounts || []).find((a: any) => a.id === t.account_id);
+    return acc ? !!acc.connected : (t.accounts || []).some((a: any) => a.connected);
+  };
+  // Un seul bouton principal selon l'état : remplir, confirmer l'envoi
+  // manuel, puis seulement récupérer. Avant la confirmation d'envoi,
+  // aucun bouton de récupération (pas d'ancienne réponse validée).
+  const edgeStep = (t: any) =>
+    t.manual_status === "en attente de ton clic Envoyer dans Edge" ? "confirm-sent"
+    : (t.manual_status === "envoyée, en attente du résultat"
+       || t.manual_status === "clique Récupérer le résultat") && t.edge_sent_confirmed_at
+      ? "fetch"
+    : (t.manual_status === "envoyée, en attente du résultat"
+       || t.manual_status === "clique Récupérer le résultat") ? "confirm-sent"
+    : "fill";
   const taskRow = (t: any, inProject: boolean) => (
     <div key={t.id} className="bitem">
       <b>{t.title}</b>
@@ -300,29 +327,34 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
       {inProject && cur && t.channel === "page" && !String(t.status || "").startsWith("terminée") && (
         <div className="milo-manual">
           <small className="muted">Page Edge {t.account_label || PROVIDER_LABELS[t.provider] || t.provider} · état : {t.manual_status || t.status}.
-            {t.manual_status === "en attente de ton clic Envoyer dans Edge"
-              ? " Le prompt est rempli dans Edge : clique Envoyer dans la page de l'IA, attends la réponse, puis clique « Récupérer le résultat dans Edge » ici."
-              : t.manual_status === "clique Récupérer le résultat"
-              ? " Quand la réponse est affichée dans Edge, clique « Récupérer le résultat dans Edge » ici."
+            {edgeStep(t) === "confirm-sent"
+              ? " Le prompt est rempli dans Edge : clique Envoyer dans la page de l'IA, puis reviens ici cliquer « J'ai cliqué Envoyer dans Edge ». Avant ça, Milo ne récupère rien (pas d'ancienne réponse)."
+              : edgeStep(t) === "fetch"
+              ? " Envoi confirmé : quand la réponse est affichée dans Edge, clique « Récupérer le résultat dans Edge » ici."
               : " Clique « Envoyer dans Edge » : Milo remplit le prompt, tu cliques Envoyer dans la page de l'IA."}
             {" "}Aucun envoi automatique, aucun mot de passe ni cookie pris.</small>
-          {(t.accounts || []).length > 1 && (
+          {edgeStep(t) === "fill" && (t.accounts || []).length > 1 && (
             <small className="muted">Quel compte ? C'est ton choix, en un clic — aucune bascule automatique.
               Si ton compte principal n'a plus de tokens, clique le compte secondaire : Milo remplit
               le prompt dans son profil Edge, tu cliques Envoyer toi-même.</small>)}
-          {!edgeConnected(t) && (
+          {edgeStep(t) !== "confirm-sent" && !edgeConnected(t) && (
             <small className="muted">Connecteur Edge pas connecté : ouvre ton Edge avec l'extension Milo
               appairée, puis réessaie. En attendant, le copier/coller ci-dessous marche toujours.
               Milo n'ouvrira pas son navigateur interne tout seul.</small>)}
           <span className="row small">
-            {(t.accounts && t.accounts.length ? t.accounts : [{ id: "", label: "Envoyer dans Edge" }]).map((acc: any) => (
+            {edgeStep(t) === "fill" &&
+              (t.accounts && t.accounts.length ? t.accounts : [{ id: "", label: "Envoyer dans Edge", connected: edgeConnected(t) }]).map((acc: any) => (
               <button key={acc.id || "defaut"} className="btn primary"
-                disabled={!edgeConnected(t)}
+                disabled={!acc.connected}
                 title={acc.state_label || ""}
                 onClick={() => taskAction(t, "edge-send", { account_id: acc.id || "" })}>
                 {(t.accounts || []).length > 1 ? acc.label : "Envoyer dans Edge"}</button>))}
+            {edgeStep(t) === "confirm-sent" &&
+              <button className="btn primary"
+                onClick={() => taskAction(t, "sent")}>J'ai cliqué Envoyer dans Edge</button>}
+            {edgeStep(t) === "fetch" &&
             <button className="btn primary" disabled={!edgeConnected(t)}
-              onClick={() => taskAction(t, "edge-fetch", { account_id: t.account_id || "" })}>Récupérer le résultat dans Edge</button>
+              onClick={() => taskAction(t, "edge-fetch", { account_id: t.account_id || "" })}>Récupérer le résultat dans Edge</button>}
           </span>
           {(t.accounts || []).length > 1 && (
             <small className="muted">{(t.accounts || []).map((acc: any) =>
@@ -394,7 +426,7 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
       </div></header>
       <div className="card">
         <label>Idée de projet
-          <textarea className="input" rows={3} value={idea} onChange={(e) => setIdea(e.target.value)}
+          <textarea className="input milo-idea" rows={3} value={idea} onChange={(e) => setIdea(e.target.value)}
             placeholder="Ex. « crée une application de suivi de chantier avec une belle interface et un logo »" />
         </label>
         <div className="row">
@@ -446,10 +478,11 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
       <div className="card">
         <h3>Agents planifiés</h3>
         <p className="muted small">Comme des tâches planifiées : donnez un nom, un horaire et une action.
-          Milo peut ouvrir une page, préparer un prompt, lancer un projet ou vous rappeler tout seul.
-          Pour un jeu, par exemple ouvrir vos packs : Milo prépare, ouvre la bonne page et vous demande
-          de confirmer — c'est vous qui cliquez, Milo ne dépense rien à votre place. Si le jeu interdit
-          l'automatisation, respectez ses règles.</p>
+          Milo peut préparer un prompt, lancer un projet ou vous rappeler tout seul.
+          Pour un jeu, par exemple vos packs WAX : Milo n'ouvre jamais les packs tout seul et ne
+          dépense jamais de diamants. À l'heure prévue, il vous demande de confirmer ; seulement
+          après votre clic il ouvre la page du jeu, et c'est vous qui cliquez dans le jeu.
+          Si le jeu interdit l'automatisation, respectez ses règles.</p>
         <label>Nom de l'agent<input className="input" value={agentForm.name}
           onChange={(e) => setAgentForm({ ...agentForm, name: e.target.value })}
           placeholder="Ex. Ouvrir mes packs du soir" /></label>
@@ -477,7 +510,7 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
           </select></label>
         </div>
         {(agentForm.type === "game_packs" || agentForm.type === "open_page") &&
-          <label>Adresse de la page (https)<input className="input" value={agentForm.url}
+          <label>Adresse de la page (https, obligatoire pour les packs)<input className="input" value={agentForm.url}
             onChange={(e) => setAgentForm({ ...agentForm, url: e.target.value })}
             placeholder="https://le-site-du-jeu.example/packs" /></label>}
         {agentForm.type !== "game_packs" && agentForm.type !== "open_page" &&
@@ -486,7 +519,11 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
             <textarea className="input" rows={3} value={agentForm.text}
               onChange={(e) => setAgentForm({ ...agentForm, text: e.target.value })} /></label>}
         <div className="row">
-          <button className="btn primary" disabled={!agentForm.name.trim()} onClick={createAgent}>
+          <button className="btn primary"
+            disabled={!agentForm.name.trim()
+              || ((agentForm.type === "game_packs" || agentForm.type === "open_page")
+                  && !agentForm.url.trim().startsWith("https://"))}
+            onClick={createAgent}>
             Créer l'agent planifié</button>
         </div>
         {(agents?.agents || []).length === 0 && <p className="muted small">Aucun agent planifié pour le moment.</p>}
@@ -498,13 +535,16 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
               {a.next_run ? ` · prochaine fois : ${fmtDate(a.next_run)}` : ""}
               {a.last_run ? ` · dernière fois : ${fmtDate(a.last_run)}` : ""}</i>
             {a.awaiting_confirmation && <small className="muted">
-              En attente de votre confirmation : action dans un compte ou un jeu, Milo ne la fait pas tout seul.</small>}
+              En attente de votre confirmation : Milo n'a rien ouvert et n'a dépensé aucun diamant.
+              Confirmez seulement si vous voulez ouvrir la page du jeu maintenant.</small>}
             {(a.log || []).slice(-3).map((l: any, i: number) => (
               <small key={i} className="muted">{fmtDate(l.at)} — {l.status} : {l.message}</small>))}
             <span className="row small">
-              <button className="btn" onClick={() => agentAction(a.id, "run")}>Lancer maintenant</button>
+              {!a.awaiting_confirmation &&
+                <button className="btn" onClick={() => agentAction(a.id, "run")}>Lancer maintenant</button>}
               {a.awaiting_confirmation &&
-                <button className="btn primary" onClick={() => agentAction(a.id, "run", { confirm: true })}>
+                <button className="btn primary"
+                  onClick={() => agentAction(a.id, "run", { confirm: true, confirmation_id: a.confirmation_id || "" })}>
                   Confirmer et ouvrir la page</button>}
               {a.enabled
                 ? <button className="btn" onClick={() => agentAction(a.id, "pause")}>Pause</button>
@@ -560,6 +600,11 @@ export function MiloView({ toast, active, openUrl, openProjectId }: { toast: Toa
         {cur.import_summary && <div className="milo-resume">
           <h4>État du projet importé{cur.import_source ? ` (${cur.import_source})` : ""}</h4>
           <p className="small">{cur.import_summary}</p>
+          {(cur.import_warnings || []).length > 0 && <>
+            <p className="small"><b>À savoir sur l'import :</b></p>
+            {(cur.import_warnings || []).map((w: string, i: number) =>
+              <p key={i} className="small muted">• {w}</p>)}
+          </>}
           <p className="muted small">Prochaines tâches proposées ci-dessous, réparties selon les points forts.
             Lancez les tâches automatiques, ou basculez une tâche en page IA pour l'envoyer vous-même.</p>
         </div>}

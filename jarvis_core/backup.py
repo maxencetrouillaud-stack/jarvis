@@ -42,8 +42,13 @@ class Backups:
                 for f in ("settings.json", "keys.json"):
                     if (self.home / f).exists():
                         z.write(self.home / f, f)
+                self._excluded = []
                 self._add_files(z)
                 self._add_milo_projects(z)
+                if self._excluded:
+                    z.writestr("SAUVEGARDE-INCOMPLETE.txt",
+                               "Fichiers non inclus dans cette sauvegarde :\n"
+                               + "\n".join(self._excluded))
         finally:
             tmp_db.unlink(missing_ok=True)
         self._prune()
@@ -73,8 +78,12 @@ class Backups:
                 continue
             total += p.stat().st_size
             if total > limit:
-                break
-            z.write(p, "files/" + rel)
+                self._excluded.append(f"files/{rel} (plafond de sauvegarde atteint)")
+                continue
+            try:
+                z.write(p, "files/" + rel)
+            except OSError as e:
+                self._excluded.append(f"files/{rel} (illisible : {e})")
 
     def _add_milo_projects(self, z, limit=300 * 1024 * 1024):
         """Projets Milo : résultats, imports, journal et agents (home/milo_projects).
@@ -90,8 +99,14 @@ class Backups:
                 continue
             total += f.stat().st_size
             if total > limit:
-                break
-            z.write(f, "milo_projects/" + f.relative_to(root).as_posix())
+                self._excluded.append(
+                    f"milo_projects/{f.relative_to(root).as_posix()} (plafond atteint)")
+                continue
+            try:
+                z.write(f, "milo_projects/" + f.relative_to(root).as_posix())
+            except OSError as e:
+                self._excluded.append(
+                    f"milo_projects/{f.relative_to(root).as_posix()} (illisible : {e})")
 
     def _prune(self):
         keep = max(1, int(self.settings.get("backup_keep", 7)))

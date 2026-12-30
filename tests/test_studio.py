@@ -39,7 +39,10 @@ def studio_app(tmp, fakes=None, options=None, **settings):
     app = App(Path(tmp), options or {})
     provs = {pid: {"enabled": pid in fakes, "base_url": fakes[pid].url if pid in fakes else "http://127.0.0.1:9"}
              for pid in REGISTRY}
-    app.settings.update({"providers": provs, "memory_auto_extract": False, **settings})
+    # Tests historiques hors mode gratuit ; les tests du mode gratuit
+    # l'activent explicitement (milo_free_mode=True).
+    app.settings.update({"providers": provs, "memory_auto_extract": False,
+                         "milo_free_mode": False, **settings})
     for pid in fakes:
         app.keys.set(pid, "cle-test")
     app.brain.refresh_models()

@@ -825,6 +825,8 @@ def main(argv=None):
         while True:
             time.sleep(min(15.0, idle / 4))
             quiet = time.time() - (app.last_ui or started)
+            if app.milo.is_busy():
+                continue  # travail mobile/Edge/projet en cours : on reste
             if quiet > (idle if app.last_ui else idle * 2.5)  :
                 print("Fenêtre fermée : arrêt de Milo.")
                 httpd.shutdown()

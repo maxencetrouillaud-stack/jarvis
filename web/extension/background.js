@@ -70,8 +70,10 @@ async function findOrOpenTab(command) {
   let tab = null;
   if (command.tab_id) tab = tabs.find((t) => t.id === command.tab_id && tabMatches(t, command.provider));
   if (!tab && command.tab_url) tab = tabs.find((t) => t.url === command.tab_url && tabMatches(t, command.provider));
-  if (!tab && command.action === "fetch" && (command.tab_id || command.tab_url)) {
-    // L'onglet rempli a été fermé : erreur claire plutôt qu'une conversation vide.
+  if (!tab && command.action === "fetch") {
+    // Récupération : uniquement l'onglet où le prompt a été rempli.
+    // Fermé ou inconnu = erreur claire, jamais un autre onglet du même
+    // site (ancienne réponse) ni un nouvel onglet vide.
     return { closed: true };
   }
   if (!tab) tab = tabs.find((t) => tabMatches(t, command.provider));
@@ -104,8 +106,8 @@ async function execute(command) {
   try {
     const tab = await findOrOpenTab(command);
     if (tab?.closed) return { ok: false, message: `L'onglet ${label} où le prompt avait été rempli ` +
-      "a été fermé dans Edge : rouvre la conversation, ou clique « Envoyer dans Edge » pour recommencer, " +
-      "ou colle la réponse toi-même dans Milo." };
+      "a été fermé dans Edge (ou Milo ne sait pas lequel c'est) : rouvre la conversation, " +
+      "ou clique « Envoyer dans Edge » pour recommencer, ou colle la réponse toi-même dans Milo." };
     if (!tab) return { ok: false, message: `Onglet ${label} introuvable dans Edge : ` +
       `ouvrez ${label} dans Edge (connecté), puis réessayez.` };
     const out = await askPage(tab.id, {
@@ -133,7 +135,13 @@ async function pollLoop() {
           + "&label=" + encodeURIComponent(cfg.profileLabel);
         const data = await miloFetch("/api/edge/poll" + q);
         if (data.command) {
-          const out = await execute(data.command);
+          // Défense en profondeur : une commande adressée à un autre
+          // profil Edge (principal vs secondaire) n'est jamais exécutée ici.
+          const out = data.command.target_profile_id
+              && data.command.target_profile_id !== cfg.profileId
+            ? { ok: false, message: "Commande adressée à un autre profil Edge : " +
+                "elle n'a pas été exécutée dans ce profil." }
+            : await execute(data.command);
           await miloFetch("/api/edge/result", {
             method: "POST",
             body: JSON.stringify({ command_id: data.command.id,
